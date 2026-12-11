@@ -1,0 +1,13 @@
+[project]
+name = "asic-helper"
+version = "0.1.0"
+description = "Terminal front end for the LibreLane RTL-to-GDSII flow"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+asic-helper = "asic_helper.cli:main"
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
