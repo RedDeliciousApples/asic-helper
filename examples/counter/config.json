@@ -1,0 +1,19 @@
+{
+  "DESIGN_NAME": "counter",
+  "VERILOG_FILES": ["dir::src/counter.sv"],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 20.0,
+  "PNR_SDC_FILE": "dir::constraints.sdc",
+  "SIGNOFF_SDC_FILE": "dir::constraints.sdc",
+  "FP_SIZING": "absolute",
+  "DIE_AREA": [0, 0, 100, 100],
+  "PDN_VPITCH": 40,
+  "PDN_HPITCH": 40,
+  "PDN_VOFFSET": 10,
+  "PDN_HOFFSET": 10,
+  "PL_TARGET_DENSITY_PCT": 50,
+  "DEFAULT_CORNER": "max_ss_100C_1v60",
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "DESIGN_REPAIR_MAX_SLEW_PCT": 30,
+  "DESIGN_REPAIR_MAX_CAP_PCT": 40
+}
