@@ -33,6 +33,12 @@ def estimate(runs_dir: Path, from_step: str | None, to_step: str | None) -> Esti
     return best
 
 
+def duration(seconds: float) -> str:
+    minutes, secs = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h{minutes:02}m{secs:02}s" if hours else f"{minutes}m{secs:02}s"
+
+
 def _step_times(run_dir: Path) -> dict[str, tuple[float, float]]:
     """(seconds, when it finished) for each finished step, in flow order.
 

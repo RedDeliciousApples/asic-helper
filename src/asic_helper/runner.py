@@ -22,6 +22,7 @@ class LibreLaneNotFound(Exception):
 @dataclass
 class StepStarted:
     step: str
+    dir: Path  # where the step puts its logs and results
 
 
 @dataclass
@@ -50,10 +51,35 @@ _LOG_LINE = re.compile(
 )
 _RULE = re.compile(r"^─.*─$")
 # When a flow repeats a step, the ID gets a suffix: OpenROAD.STAMidPNR-1.
-_STEP_START = re.compile(r"^Running '([\w.-]+)' at ")
+_STEP_START = re.compile(r"^Running '([\w.-]+)' at '(.+)'")
 # What LibreLane says between steps, or after the last one. Without this, a step's time would
 # include everything up to the next step that isn't skipped.
 _STEP_OVER = re.compile(r"^(Skipping step|Gating variable for step|Saving views to) ")
+
+
+class MessageFilter:
+    """Picks the messages worth showing. It has to see every event, in order."""
+
+    def __init__(self) -> None:
+        self._started = False
+        self._in_recap = False
+
+    def wants(self, event: Event) -> bool:
+        if isinstance(event, StepStarted):
+            self._started = True
+        if not isinstance(event, Message):
+            return False
+        # Tools repeat the same warnings a lot, so wait for the recap LibreLane prints at the end.
+        if event.text.startswith("The following warnings were generated"):
+            self._in_recap = True
+        match event.level:
+            case "ERROR" | "CRITICAL":
+                return True
+            case "WARNING":
+                return self._in_recap or not self._started
+            case "":  # the only clue when LibreLane fails to start, except for nix's warnings
+                return not event.text.startswith("warning: ")
+        return False
 
 
 def librelane_command(args: list[str]) -> list[str]:
@@ -79,6 +105,7 @@ class Flow:
         self.run_dir = self.config.parent / "runs" / tag
         self.returncode: int | None = None
         self._process: subprocess.Popen[str] | None = None
+        self._stopping = False
         self._args = [
             "--hide-progress-bar",
             "--log-level", "VERBOSE",
@@ -101,27 +128,30 @@ class Flow:
             start_new_session=True,
         )
         assert self._process.stdout is not None
+        if self._stopping:  # stop() was called from another thread before there was a process
+            self.stop()
 
         step, started, level = None, 0.0, ""
-        for line in self._process.stdout:
-            line = line.rstrip()
-            if not line or _RULE.match(line):
-                continue
-            if match := _LOG_LINE.match(line):
-                level, text = match.groups()
-            else:
-                text = line.strip()  # continues the previous message, so it keeps its level
-            if start := _STEP_START.match(text):
-                now = time.monotonic()
-                if step:
-                    yield StepFinished(step, now - started)
-                step, started = start[1], now
-                yield StepStarted(step)
-                continue
-            if step and _STEP_OVER.match(text):
-                yield StepFinished(step, time.monotonic() - started)
-                step = None
-            yield Message(level, text)
+        with self._process.stdout as output:
+            for line in output:
+                line = line.rstrip()
+                if not line or _RULE.match(line):
+                    continue
+                if match := _LOG_LINE.match(line):
+                    level, text = match.groups()
+                else:
+                    text = line.strip()  # continues the previous message, so it keeps its level
+                if start := _STEP_START.match(text):
+                    now = time.monotonic()
+                    if step:
+                        yield StepFinished(step, now - started)
+                    step, started = start[1], now
+                    yield StepStarted(step, Path(start[2]).resolve())
+                    continue
+                if step and _STEP_OVER.match(text):
+                    yield StepFinished(step, time.monotonic() - started)
+                    step = None
+                yield Message(level, text)
 
         self.returncode = self._process.wait()
         if step:
@@ -129,7 +159,8 @@ class Flow:
 
     def stop(self, grace: float = 3.0) -> None:
         """Interrupt the run, then kill whatever is left of it (OpenROAD ignores interrupts)."""
-        if self._process is None:
+        self._stopping = True
+        if self._process is None or self.returncode is not None:
             return
         for sig in (signal.SIGINT, signal.SIGKILL):
             try:

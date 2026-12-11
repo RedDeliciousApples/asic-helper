@@ -1,0 +1,55 @@
+"""Checks what the user asked to run, before anything starts."""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from .estimate import Estimate, estimate
+from .runner import Flow
+
+
+class PlanError(Exception):
+    pass
+
+
+@dataclass
+class Request:
+    """What to run, as given on the command line."""
+
+    config: Path  # or the directory it's in
+    tag: str | None = None
+    from_step: str | None = None
+    to_step: str | None = None
+    overrides: list[str] = field(default_factory=list)
+    overwrite: bool = False
+
+    def plan(self) -> tuple[Flow, Estimate | None]:
+        """Raises PlanError if this can't be run."""
+        config = self.config / "config.json" if self.config.is_dir() else self.config
+        if not config.is_file():
+            raise PlanError(f"{config} does not exist")
+        if self.from_step and not self.tag:
+            raise PlanError("--from needs --tag, to know which run to continue")
+        if self.from_step and self.overwrite:
+            raise PlanError("--from continues a run, so it can't be used with --overwrite")
+
+        args = []
+        if self.from_step:
+            args += ["--from", self.from_step]
+        if self.to_step:
+            args += ["--to", self.to_step]
+        if self.overwrite:
+            args += ["--overwrite"]
+        for override in self.overrides:
+            args += ["-c", override]
+
+        tag = self.tag or datetime.now().strftime("RUN_%Y-%m-%d_%H-%M-%S")
+        flow = Flow(config, tag, args)
+        if self.from_step and not flow.run_dir.is_dir():
+            raise PlanError(f"there is no run to continue at {flow.run_dir}")
+        if flow.run_dir.exists() and not (self.from_step or self.overwrite):
+            raise PlanError(
+                f"{flow.run_dir} already exists: use --from, --overwrite or another --tag"
+            )
+        # Now rather than later, because --overwrite may delete the run this is based on.
+        return flow, estimate(flow.run_dir.parent, self.from_step, self.to_step)

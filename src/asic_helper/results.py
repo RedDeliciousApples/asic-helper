@@ -20,6 +20,14 @@ CHECKS = [
 # How Verilator, Yosys, and OpenROAD start their error messages.
 _TOOL_ERROR = re.compile(r"^(%Error|ERROR:|\[ERROR|.*: ERROR:)")
 
+FIGURES = [
+    ("Worst setup slack", "timing__setup__ws", "{:.3f} ns"),
+    ("Worst hold slack", "timing__hold__ws", "{:.3f} ns"),
+    ("Die area", "design__die__area", "{:.0f} um^2"),
+    ("Std cell area", "design__instance__area__stdcell", "{:.0f} um^2"),
+    ("Total power", "power__total", "{:.3g} W"),
+]
+
 
 def load_metrics(run_dir: Path) -> dict:
     """Metrics as of the last step that finished, so this works for partial runs too."""
@@ -48,3 +56,36 @@ def tool_errors(run_dir: Path) -> dict[Path, list[str]]:
         if found := [line for line in lines if _TOOL_ERROR.match(line)]:
             errors[log] = found
     return errors
+
+
+def summary(run_dir: Path) -> str:
+    metrics = load_metrics(run_dir)
+    lines = []
+    for label, metric in CHECKS:
+        value = metrics.get(metric)
+        if value is None:
+            status = "not checked"
+        elif value == 0:
+            status = "ok"
+        else:
+            corners = ", ".join(failing_corners(metrics, metric))
+            status = f"{value}  <-- {corners}".rstrip()
+        lines.append(f"  {label:22}{status}")
+    lines.append("")
+    for label, metric, fmt in FIGURES:
+        if (value := metrics.get(metric)) is not None:
+            lines.append(f"  {label:22}{fmt.format(value)}")
+    if gds := find_gds(run_dir):
+        lines.append(f"  {'GDS':22}{gds}")
+    return "\n".join(lines)
+
+
+def error_summary(run_dir: Path, limit: int = 10) -> str:
+    """The first errors in each log, or an empty string if there are none."""
+    blocks = []
+    for log, found in tool_errors(run_dir).items():
+        lines = [str(log), *(f"  {line}" for line in found[:limit])]
+        if len(found) > limit:
+            lines.append(f"  ... and {len(found) - limit} more")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
