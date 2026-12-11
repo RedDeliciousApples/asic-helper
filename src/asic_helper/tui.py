@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -27,7 +27,7 @@ from textual.widgets import (
     TabPane,
 )
 
-from . import results
+from . import clipboard, results
 from .estimate import Estimate, duration
 from .explanations import CHECK, FIX
 from .findings import describe, find_warnings
@@ -204,6 +204,7 @@ class AsicHelper(App[None]):
         ("e", "edit_stage", "Change & redo"),
         ("c", "run_rest", "Run the rest"),
         ("s", "stop_flow", "Stop"),
+        ("y", "copy_tab", "Copy"),
         # With priority, because lists and logs use these keys to scroll sideways.
         Binding("left", "next_tab(-1)", "Previous tab", key_display="←", show=False, priority=True),
         Binding("right", "next_tab(1)", "Next tab", key_display="→", show=False, priority=True),
@@ -231,6 +232,7 @@ class AsicHelper(App[None]):
         self._current_step = ""
         self._step_dirs: list[Path] = []  # by row
         self._filter = MessageFilter()
+        self._messages: list[str] = []
         self._tail: LogTail | None = None
 
     def compose(self) -> ComposeResult:
@@ -363,6 +365,7 @@ class AsicHelper(App[None]):
         self._filter = MessageFilter()
         self.load_steps(before=STAGES[stages[0]].first if stages else None)
         self.query_one("#messages", RichLog).clear()
+        self._messages = []
         if not stages or stages[0] == 0:
             self.query_one("#results", Static).update("No results yet.")
             for browser in self.query(Browser):
@@ -415,6 +418,7 @@ class AsicHelper(App[None]):
         elif important:
             text = Text(event.text, style=LEVEL_STYLES.get(event.level, ""))
             self.query_one("#messages", RichLog).write(text)
+            self._messages.append(event.text)
 
     def flow_ended(self, flow: Flow, error: str) -> None:
         assert self.session
@@ -612,6 +616,39 @@ class AsicHelper(App[None]):
         if browsers := self.query_one(f"#{tab}").query(Browser):
             browsers.first().query_one(DataTable).focus()
 
+    def on_text_selected(self, event: events.TextSelected) -> None:
+        self.notify("Press Ctrl+C to copy the selected text.", timeout=3)
+
+    def action_copy_tab(self) -> None:
+        tab = self.query_one(TabbedContent).active
+        if tab == "messages-tab":
+            text = "\n".join(self._messages)
+        elif tab == "log-tab":
+            text = "\n".join(self.query_one("#log", Log).lines)
+        elif tab == "results-tab":
+            text = str(self.query_one("#results", Static).content)
+        else:
+            text = str(self.query_one(f"#{tab} .details", Static).content)
+        if text.strip():
+            self.copy_to_clipboard(text)
+        else:
+            self.notify("There's nothing to copy here yet.")
+
+    def copy_to_clipboard(self, text: str) -> None:
+        """Textual also calls this, for Ctrl+C. It only asks the terminal, and not all of them listen."""
+        self._clipboard = text
+        self.copy_in_background(text)
+
+    @work(thread=True)
+    def copy_in_background(self, text: str) -> None:
+        lines = text.count("\n") + 1
+        what = "1 line" if lines == 1 else f"{lines} lines"
+        if clipboard.copy(text):
+            self.call_from_thread(self.notify, f"Copied {what}.", timeout=3)
+        else:
+            self.call_from_thread(super().copy_to_clipboard, text)
+            self.call_from_thread(self.notify, f"Asked the terminal to copy {what}.", timeout=3)
+
     def action_next_tab(self, step: int) -> None:
         tabs = [pane.id for pane in self.query(TabPane)]
         current = tabs.index(self.query_one(TabbedContent).active)
@@ -622,6 +659,7 @@ class AsicHelper(App[None]):
         in_front = len(self.screen_stack) == 1
         return in_front or action not in {
             "next_tab", "show_tab", "run_flow", "next_stage", "edit_stage", "run_rest", "stop_flow",
+            "copy_tab",
         }  # fmt: skip
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:

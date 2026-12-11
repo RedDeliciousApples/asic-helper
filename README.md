@@ -19,6 +19,8 @@ uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary
 In the TUI, `r` runs the whole flow and `s` stops it. Select a step with the arrow keys and press enter to see
 its log, also while it's running. The left and right arrow keys, or `1` to `6`, switch
 between messages, the log, results, warnings, violations and stages.
+To copy text, select it with the mouse and press Ctrl+C, or press `y` to copy
+everything in the tab. To select the way your terminal does, hold Shift.
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
@@ -107,6 +109,7 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 - `findings.py` finds a run's warnings, and `explanations.py` says what they mean.
 - `session.py` runs a flow stage by stage. `stages.py` has the stages and their settings, `history.py`
   works out which steps still count after doing one again, and `layout.py` draws the map.
+- `timing.py` reads the worst path from the timing reports.
 - `violations.py` finds DRC and antenna violations.
 - `estimate.py` predicts how long a run will take.
 - `cli.py` is the command line, and `tui.py` is the full-screen interface.

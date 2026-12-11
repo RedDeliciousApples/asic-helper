@@ -79,9 +79,17 @@ class FakeDesign:
             "DESIGN": str(self.design),
             "FAKE_MODE": "ok",
         }
+        # Tests must never touch the real clipboard.
+        clip = librelane.parent / "clip.exe"
+        clip.write_text('#!/bin/sh\ncat > "$DESIGN/clipboard"\n')
+        clip.chmod(0o755)
         patch = mock.patch.dict(os.environ, env)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def clipboard(self) -> str:
+        path = self.design / "clipboard"
+        return path.read_bytes().decode("utf-16") if path.exists() else ""
 
     def use_staged_librelane(self):
         script = Path(__file__).parent / "fake_staged.py"

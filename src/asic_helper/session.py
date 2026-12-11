@@ -11,6 +11,7 @@ from .plan import PlanError, Request
 from .results import load_config
 from .runner import Flow
 from .stages import POSITIONS, STAGES, Stage, slug
+from .timing import explain_before_repair, worst_path
 from .violations import Spot, find_violations
 
 MAX_ATTEMPTS = 4  # to compare
@@ -121,6 +122,10 @@ class Session:
         if history:
             parts.append(self._compare(stage, history[-MAX_ATTEMPTS:]))
             parts.append(f"WHAT TO LOOK AT\n{stage.look_at}")
+            if stage.name in ("Synthesis", "Placement"):
+                timed = [p for step in history[-1].steps if (p := worst_path(step.path))]
+                if timed:
+                    parts.append(f"WORST SETUP PATH\n{explain_before_repair(timed[-1])}")
             if picture := self._draw(stage, history[-1]):
                 parts.append(picture)
         if stage.settings:

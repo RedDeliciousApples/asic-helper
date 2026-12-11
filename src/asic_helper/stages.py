@@ -37,8 +37,9 @@ STAGES = (
     Stage(
         "Synthesis",
         "Turns the RTL into standard cells.",
-        "If the setup slack is negative here, without any wires, the later stages won't fix it. "
-        "Change the RTL or the clock period. Hold doesn't matter yet.",
+        "Don't worry about a very negative setup slack yet. Nets that go to many cells, like resets and "
+        "enables, don't have buffers until the end of Placement, and can look tens of ns too slow. See "
+        "what the worst path is below. Hold doesn't matter yet either.",
         (
             "Verilator.Lint",
             "Checker.LintTimingConstructs",
@@ -60,7 +61,7 @@ STAGES = (
         (
             ("Cells", "design__instance__count", "{:.0f}"),
             ("Cell area", "design__instance__area", "{:.0f} um^2"),
-            _SLACK[0],
+            ("Setup slack before repair", "timing__setup__ws", "{:.3f} ns"),
         ),
     ),
     Stage(
@@ -119,8 +120,9 @@ STAGES = (
     Stage(
         "Placement",
         "Places the cells and pins, and adds buffers for slew and capacitance.",
-        "Dark areas in the map are full of cells and hard to route. The slack is an estimate from the "
-        "distances between cells, with a clock that arrives everywhere at once.",
+        "Dark areas in the map are full of cells and hard to route. The slack is from before nets with "
+        "many inputs get their buffers, so it can still look terrible. The first slack to take seriously "
+        "is the one after the Clock tree stage.",
         (
             "OpenROAD.GlobalPlacementSkipIO",
             "OpenROAD.IOPlacement",
@@ -146,7 +148,7 @@ STAGES = (
         (
             ("Cells", "design__instance__count", "{:.0f}"),
             _UTILIZATION,
-            ("Estimated setup slack", "timing__setup__ws", "{:.3f} ns"),
+            ("Setup slack before repair", "timing__setup__ws", "{:.3f} ns"),
         ),
     ),
     Stage(

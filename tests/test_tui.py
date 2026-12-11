@@ -2,6 +2,7 @@ import asyncio
 import os
 import time
 import unittest
+import unittest.mock
 
 from textual.widgets import DataTable, RichLog, Static, TabbedContent
 
@@ -244,6 +245,35 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             await pilot.press("escape")
             await pilot.pause()
             self.assertEqual(self.stages(app)[:2], ["done", "next"])
+
+    async def test_copy(self):
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("r")
+            await self.wait_for(pilot, lambda: app.flow and not app.running)
+            for key, text in [("1", "* ss"), ("3", "Setup violations"), ("4", "longer clock period")]:
+                await pilot.press(key, "y")
+                await self.wait_for(pilot, lambda: text in self.clipboard())
+            await pilot.press("1", "2", "up", "y")
+            await self.wait_for(pilot, lambda: "cts says hello" in self.clipboard())
+
+            # Select with the mouse, and press Ctrl+C.
+            await pilot.press("3")
+            await pilot.pause()
+            await pilot.mouse_down("#results", offset=(3, 1))
+            await pilot.hover("#results", offset=(19, 1))
+            await pilot.mouse_up("#results", offset=(19, 1))
+            await pilot.press("ctrl+c")
+            await self.wait_for(pilot, lambda: self.clipboard().startswith("Setup violations"))
+            self.assertEqual(self.clipboard().count("\n"), 0)
+
+            # Without a program for it, ask the terminal.
+            with unittest.mock.patch("asic_helper.clipboard.copy_command", return_value=None):
+                with unittest.mock.patch.object(app._driver, "write") as write:
+                    await pilot.press("y")
+                    await self.wait_for(
+                        pilot, lambda: any("]52;c;" in str(c) for c in write.call_args_list)
+                    )
 
     async def test_open_an_existing_run(self):
         self.use_staged_librelane()
