@@ -1,0 +1,273 @@
+"""The stages that LibreLane's Classic flow can be paused between, and what there is to adjust."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Setting:
+    name: str
+    hint: str
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    about: str
+    look_at: str
+    steps: tuple[str, ...]
+    settings: tuple[Setting, ...]
+    figures: tuple[tuple[str, str, str], ...]  # label, metric, format
+
+    @property
+    def first(self) -> str:
+        return self.steps[0]
+
+    @property
+    def last(self) -> str:
+        return self.steps[-1]
+
+
+_SLACK = (
+    ("Worst setup slack", "timing__setup__ws", "{:.3f} ns"),
+    ("Worst hold slack", "timing__hold__ws", "{:.3f} ns"),
+)
+_UTILIZATION = ("Utilization", "design__instance__utilization", "{:.1%}")
+
+STAGES = (
+    Stage(
+        "Synthesis",
+        "Turns the RTL into standard cells.",
+        "If the setup slack is negative here, without any wires, the later stages won't fix it. "
+        "Change the RTL or the clock period. Hold doesn't matter yet.",
+        (
+            "Verilator.Lint",
+            "Checker.LintTimingConstructs",
+            "Checker.LintErrors",
+            "Checker.LintWarnings",
+            "Yosys.JsonHeader",
+            "Yosys.Synthesis",
+            "Checker.YosysUnmappedCells",
+            "Checker.YosysSynthChecks",
+            "Checker.NetlistAssignStatements",
+            "OpenROAD.CheckSDCFiles",
+            "OpenROAD.CheckMacroInstances",
+            "OpenROAD.STAPrePNR",
+        ),
+        (
+            Setting("SYNTH_STRATEGY", "AREA 0 to 3 for a small design, DELAY 0 to 4 for a fast one"),
+            Setting("MAX_FANOUT_CONSTRAINT", "How many inputs one output may drive"),
+        ),
+        (
+            ("Cells", "design__instance__count", "{:.0f}"),
+            ("Cell area", "design__instance__area", "{:.0f} um^2"),
+            _SLACK[0],
+        ),
+    ),
+    Stage(
+        "Floorplan",
+        "Sets the size of the chip, and makes the rows that the cells go in.",
+        "Utilization is how much of the core is filled with cells. Later stages add buffers, so "
+        "leave room. Too high and it can't be routed, too low and the wires get long.",
+        (
+            "OpenROAD.Floorplan",
+            "OpenROAD.DumpRCValues",
+            "Odb.CheckMacroAntennaProperties",
+            "Odb.SetPowerConnections",
+            "Odb.ManualMacroPlacement",
+            "OpenROAD.CutRows",
+        ),
+        (
+            Setting("FP_SIZING", "relative: from the utilization. absolute: from DIE_AREA"),
+            Setting("FP_CORE_UTIL", "% of the core to fill with cells, if relative"),
+            Setting("FP_ASPECT_RATIO", "Height / width of the core, if relative"),
+            Setting("DIE_AREA", "[left, bottom, right, top] in um, if absolute"),
+            Setting("CORE_AREA", "The same for the area with cells, if absolute"),
+        ),
+        (
+            ("Die (um)", "design__die__bbox", "{}"),
+            ("Core (um)", "design__core__bbox", "{}"),
+            ("Core area", "design__core__area", "{:.0f} um^2"),
+            _UTILIZATION,
+        ),
+    ),
+    Stage(
+        "Power grid",
+        "Adds the straps that bring power and ground to the rows.",
+        "More and wider straps lower the voltage drop, but take up room for signals. Each row should "
+        "have straps of both power and ground nearby. The voltage drop is calculated at the end.",
+        (
+            "OpenROAD.TapEndcapInsertion",
+            "Odb.AddPDNObstructions",
+            "OpenROAD.GeneratePDN",
+            "Odb.RemovePDNObstructions",
+            "Odb.AddRoutingObstructions",
+        ),
+        (
+            Setting("PDN_VPITCH", "um between sets of vertical straps"),
+            Setting("PDN_HPITCH", "um between sets of horizontal straps"),
+            Setting("PDN_VWIDTH", "Width of vertical straps in um"),
+            Setting("PDN_HWIDTH", "Width of horizontal straps in um"),
+            Setting("PDN_VSPACING", "um between the straps in a vertical set"),
+            Setting("PDN_HSPACING", "um between the straps in a horizontal set"),
+            Setting("PDN_VOFFSET", "um from the edge of the core to the first vertical set"),
+            Setting("PDN_HOFFSET", "um from the edge of the core to the first horizontal set"),
+            Setting("PDN_CORE_RING", "true for a ring of power and ground around the core"),
+            Setting("PDN_MULTILAYER", "false for only vertical straps, for a block in a larger chip"),
+        ),
+        (("Power grid violations", "design__power_grid_violation__count", "{:.0f}"), _UTILIZATION),
+    ),
+    Stage(
+        "Placement",
+        "Places the cells and pins, and adds buffers for slew and capacitance.",
+        "Dark areas in the map are full of cells and hard to route. The slack is an estimate from the "
+        "distances between cells, with a clock that arrives everywhere at once.",
+        (
+            "OpenROAD.GlobalPlacementSkipIO",
+            "OpenROAD.IOPlacement",
+            "Odb.CustomIOPlacement",
+            "Odb.ApplyDEFTemplate",
+            "OpenROAD.GlobalPlacement",
+            "Odb.WriteVerilogHeader",
+            "Checker.PowerGridViolations",
+            "OpenROAD.STAMidPNR",
+            "OpenROAD.RepairDesignPostGPL",
+            "Odb.ManualGlobalPlacement",
+            "OpenROAD.DetailedPlacement",
+        ),
+        (
+            Setting("PL_TARGET_DENSITY_PCT", "% to fill where there are cells. Lower spreads them out"),
+            Setting("GPL_CELL_PADDING", "Room to keep next to each cell, in placement sites"),
+            Setting("PL_TIMING_DRIVEN", "true to place cells on slow paths closer together"),
+            Setting("PL_ROUTABILITY_DRIVEN", "true to avoid places that are hard to route"),
+            Setting("DESIGN_REPAIR_MAX_SLEW_PCT", "% margin when repairing slew"),
+            Setting("DESIGN_REPAIR_MAX_CAP_PCT", "% margin when repairing capacitance"),
+            Setting("DESIGN_REPAIR_MAX_WIRE_LENGTH", "um after which wires get a buffer. 0: no limit"),
+        ),
+        (
+            ("Cells", "design__instance__count", "{:.0f}"),
+            _UTILIZATION,
+            ("Estimated setup slack", "timing__setup__ws", "{:.3f} ns"),
+        ),
+    ),
+    Stage(
+        "Clock tree",
+        "Splits the clock with a tree of buffers (CTS), and then fixes setup and hold.",
+        "Skew is how much earlier the clock arrives at one flip-flop than at another. A lot of skew "
+        "gives hold violations, which are fixed with extra buffers. So if there are many hold "
+        "buffers, try to lower the skew. Both slacks should be positive after this.",
+        (
+            "OpenROAD.CTS",
+            "OpenROAD.STAMidPNR-1",
+            "OpenROAD.ResizerTimingPostCTS",
+            "OpenROAD.STAMidPNR-2",
+        ),
+        (
+            Setting("CTS_SINK_CLUSTERING_SIZE", "Most flip-flops per buffer. Empty: automatic"),
+            Setting("CTS_SINK_CLUSTERING_MAX_DIAMETER", "um that they may be apart. Empty: automatic"),
+            Setting("CTS_DISTANCE_BETWEEN_BUFFERS", "um between buffers. 0: automatic"),
+            Setting("CTS_CLK_MAX_WIRE_LENGTH", "Longest clock wire in um. 0: automatic"),
+            Setting("CTS_ROOT_BUFFER", "Cell at the root of the tree"),
+            Setting("PL_RESIZER_HOLD_SLACK_MARGIN", "ns of extra slack when fixing hold"),
+            Setting("PL_RESIZER_SETUP_SLACK_MARGIN", "ns of extra slack when fixing setup"),
+        ),
+        (
+            ("Skew (setup)", "clock__skew__worst_setup", "{:.3f} ns"),
+            ("Skew (hold)", "clock__skew__worst_hold", "{:.3f} ns"),
+            *_SLACK,
+            ("Hold buffers", "design__instance__count__hold_buffer", "{:.0f}"),
+            ("Setup buffers", "design__instance__count__setup_buffer", "{:.0f}"),
+            _UTILIZATION,
+        ),
+    ),
+    Stage(
+        "Routing",
+        "Draws the wires, and repairs antenna violations.",
+        "There should be no violations. If there are, the X marks in the map show where, and the "
+        "Violations tab has the details. It's normal that this takes the longest.",
+        (
+            "OpenROAD.GlobalRouting",
+            "OpenROAD.CheckAntennas",
+            "OpenROAD.RepairDesignPostGRT",
+            "Odb.DiodesOnPorts",
+            "Odb.HeuristicDiodeInsertion",
+            "OpenROAD.RepairAntennas",
+            "OpenROAD.ResizerTimingPostGRT",
+            "OpenROAD.STAMidPNR-3",
+            "OpenROAD.DetailedRouting",
+            "Odb.RemoveRoutingObstructions",
+            "OpenROAD.CheckAntennas-1",
+            "Checker.TrDRC",
+            "Odb.ReportDisconnectedPins",
+            "Checker.DisconnectedPins",
+            "Odb.ReportWireLength",
+            "Checker.WireLength",
+        ),
+        (
+            Setting("GRT_ADJUSTMENT", "Part of the routing room to leave free, from 0 to 1"),
+            Setting("RUN_POST_GRT_DESIGN_REPAIR", "true to repair slew and capacitance again"),
+            Setting("RUN_POST_GRT_RESIZER_TIMING", "true to fix setup and hold again"),
+            Setting("RUN_ANTENNA_REPAIR", "true to repair antennas before drawing the wires"),
+            Setting("GRT_ANTENNA_REPAIR_ITERS", "How many times to try that"),
+            Setting("GRT_ANTENNA_REPAIR_MARGIN", "% below the limit to aim for"),
+            Setting("DRT_ANTENNA_REPAIR_ITERS", "How many times to repair antennas afterwards"),
+            Setting("DRT_OPT_ITERS", "Most passes to clean up shorts and spacing"),
+        ),
+        (
+            ("Routing DRC errors", "route__drc_errors", "{:.0f}"),
+            ("Antenna violations", "route__antenna_violation__count", "{:.0f}"),
+            ("Wire length", "route__wirelength", "{:.0f} um"),
+            ("Vias", "route__vias", "{:.0f}"),
+        ),
+    ),
+    Stage(
+        "Finish",
+        "Fills the gaps, extracts the real wires, writes the GDS and checks everything.",
+        "These are the numbers that count. The Results tab has the same in more detail.",
+        (
+            "OpenROAD.FillInsertion",
+            "Odb.CellFrequencyTables",
+            "OpenROAD.RCX",
+            "OpenROAD.STAPostPNR",
+            "OpenROAD.IRDropReport",
+            "Magic.StreamOut",
+            "KLayout.StreamOut",
+            "KLayout.Render",
+            "Magic.WriteLEF",
+            "Odb.CheckDesignAntennaProperties",
+            "KLayout.XOR",
+            "Checker.XOR",
+            "Magic.DRC",
+            "KLayout.DRC",
+            "Checker.MagicDRC",
+            "Checker.KLayoutDRC",
+            "Magic.SpiceExtraction",
+            "Checker.IllegalOverlap",
+            "Netgen.LVS",
+            "Checker.LVS",
+            "Yosys.EQY",
+            "Checker.SetupViolations",
+            "Checker.HoldViolations",
+            "Checker.MaxSlewViolations",
+            "Checker.MaxCapViolations",
+            "Misc.ReportManufacturability",
+        ),
+        (),
+        (
+            *_SLACK,
+            ("Magic DRC errors", "magic__drc_error__count", "{:.0f}"),
+            ("KLayout DRC errors", "klayout__drc_error__count", "{:.0f}"),
+            ("LVS errors", "design__lvs_error__count", "{:.0f}"),
+            ("Worst voltage drop", "ir__drop__worst", "{:.6f} V"),
+        ),
+    ),
+)
+
+
+def slug(step: str) -> str:
+    """OpenROAD.CTS -> openroad-cts, as in the name of the step's directory."""
+    return step.lower().replace(".", "-")
+
+
+# Where each step is in the flow.
+POSITIONS = {slug(step): i for i, step in enumerate(s for stage in STAGES for s in stage.steps)}
+STEP_NAMES = {slug(step): step for stage in STAGES for step in stage.steps}

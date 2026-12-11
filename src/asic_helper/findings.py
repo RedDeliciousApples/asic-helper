@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .explanations import CHECK, EXPLANATIONS, FIX, HARMLESS, Explanation
+from .history import current_steps
 from .results import load_config
 
 _CODE = re.compile(r"^\[([A-Z]+-\d+)\] ")
@@ -68,6 +69,7 @@ def find_warnings(run_dir: Path) -> list[Finding]:
         return []
 
     by_step: dict[str, dict[str, Finding]] = {}
+    current = {step.path.name for step in current_steps(run_dir)}
     step, step_dir, last = "", run_dir, None
     for line in _read_lines(run_dir / "flow.log"):
         if start := _STEP.match(line):
@@ -76,7 +78,8 @@ def find_warnings(run_dir: Path) -> list[Finding]:
             # If the run was continued from an earlier step, only its latest attempt counts.
             by_step[_without_number(step_dir.relative_to(run_dir))] = {}
             continue
-        if line not in flagged:
+        outdated = step_dir != run_dir and step_dir.relative_to(run_dir).parts[0] not in current
+        if line not in flagged or outdated:
             last = None
             continue
         if last and line.startswith(("* ", " ")):

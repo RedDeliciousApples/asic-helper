@@ -1,6 +1,7 @@
 """A design directory, and a fake librelane on PATH that prints what the real one does."""
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -81,6 +82,11 @@ class FakeDesign:
         patch = mock.patch.dict(os.environ, env)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def use_staged_librelane(self):
+        script = Path(__file__).parent / "fake_staged.py"
+        librelane = self.design / "bin" / "librelane"
+        librelane.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
 
     def add_finished_steps(self, tag: str, steps: dict[str, int]):
         """Make an earlier run, with how many seconds each step took (under a minute)."""

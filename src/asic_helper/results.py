@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from .history import current_steps
+
 # (label, metric). Each metric counts violations, so anything but 0 is a problem.
 CHECKS = [
     ("Setup violations", "timing__setup_vio__count"),
@@ -53,13 +55,16 @@ def failing_corners(metrics: dict, metric: str) -> list[str]:
 
 
 def find_gds(run_dir: Path) -> Path | None:
+    # If an earlier stage is done again, the old one stays there.
+    if not any(step.slug.endswith("-streamout") for step in current_steps(run_dir)):
+        return None
     return next(iter(sorted((run_dir / "final" / "gds").glob("*.gds"))), None)
 
 
 def tool_errors(run_dir: Path) -> dict[Path, list[str]]:
     """The error lines in each tool's log. LibreLane often only reports how many there were."""
     errors = {}
-    for log in sorted(run_dir.glob("[0-9]*-*/*.log")):
+    for log in [log for step in current_steps(run_dir) for log in sorted(step.path.glob("*.log"))]:
         lines = log.read_text(errors="replace").splitlines()
         if found := [line for line in lines if _TOOL_ERROR.match(line)]:
             errors[log] = found

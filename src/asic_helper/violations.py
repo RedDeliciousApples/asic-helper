@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .explanations import ANTENNA, DRC_KINDS, Explanation
+from .history import current_steps
 from .results import load_config
 
 NEARBY = 0.5  # um, between reports that belong to the same spot
@@ -263,7 +264,7 @@ def _number(step_dir: Path) -> int:
 def _latest_step(run_dir: Path, step: str, after: int = 0) -> Path | None:
     """A step that's in the flow more than once has a suffix: openroad-checkantennas-1."""
     pattern = re.compile(rf"\d+-{step}(-\d+)?")
-    dirs = [d for d in run_dir.glob(f"[0-9]*-{step}*/") if pattern.fullmatch(d.name)]
+    dirs = [s.path for s in current_steps(run_dir) if pattern.fullmatch(s.path.name)]
     return max((d for d in dirs if _number(d) > after), key=_number, default=None)
 
 

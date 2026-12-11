@@ -1,0 +1,190 @@
+"""A run that's done stage by stage, where stages can be done again with other settings."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+from .estimate import Estimate, duration, estimate
+from .history import Attempt, StepDir, attempts, current_steps
+from .layout import draw, read_cell_sizes, read_layout
+from .plan import PlanError, Request
+from .results import load_config
+from .runner import Flow
+from .stages import POSITIONS, STAGES, Stage, slug
+from .violations import Spot, find_violations
+
+MAX_ATTEMPTS = 4  # to compare
+SETTINGS_FILE = "asic-helper.json"
+
+
+class Session:
+    def __init__(self, request: Request, tag: str, fresh: bool = False):
+        """Fresh: if there's already a run with this tag, it's about to be overwritten."""
+        self.request = replace(request, tag=tag)
+        self.config = request.config_file
+        self.run_dir = self.config.resolve().parent / "runs" / tag
+        self.overrides = dict(item.split("=", 1) for item in request.overrides if "=" in item)
+        # What was changed when this run was last open. The command line comes first.
+        if not fresh:
+            try:
+                saved = json.loads((self.run_dir / SETTINGS_FILE).read_text())["overrides"]
+                self.overrides = {**saved, **self.overrides}
+            except (OSError, ValueError, KeyError):
+                pass
+        self._previous_overrides = dict(self.overrides)
+
+    def steps(self) -> list[StepDir]:
+        return current_steps(self.run_dir)
+
+    def done(self, stage: Stage) -> Attempt | None:
+        """The attempt that counts, if the stage is complete."""
+        for attempt in attempts(self.run_dir, stage):
+            if attempt.current and attempt.complete:
+                return attempt
+        return None
+
+    def next_stage(self) -> int | None:
+        """The first one that isn't complete, or None if they all are."""
+        return next((i for i, stage in enumerate(STAGES) if not self.done(stage)), None)
+
+    def start(
+        self, first: int, last: int, changes: dict[str, str] | None = None
+    ) -> tuple[Flow, Estimate | None]:
+        """Run stages first to last. An empty change goes back to what's in the config file."""
+        ready = 0 if self.request.overwrite else self.next_stage()
+        if ready is not None and first > ready:
+            raise PlanError(f"{STAGES[ready].name} has to be done before {STAGES[first].name}")
+        self._previous_overrides = dict(self.overrides)
+        for name, value in (changes or {}).items():
+            if value:
+                self.overrides[name] = value
+            else:
+                self.overrides.pop(name, None)
+
+        overrides = [f"{name}={value}" for name, value in self.overrides.items()]
+        from_step, to_step = STAGES[first].first, STAGES[last].last
+        if self.request.overwrite or not self.run_dir.exists():
+            request = replace(self.request, overrides=overrides, from_step=None, to_step=to_step)
+            self.request = replace(self.request, overwrite=False)  # not again for the next stage
+            return request.plan()
+
+        args = ["--from", from_step, "--to", to_step]
+        # LibreLane would continue from the newest state, which is wrong when going back.
+        if state := self._state_before(STAGES[first]):
+            args += ["--with-initial-state", str(state)]
+        for override in overrides:
+            args += ["-c", override]
+        flow = Flow(self.config, self.run_dir.name, args)
+        return flow, estimate(self.run_dir.parent, from_step, to_step)
+
+    def _state_before(self, stage: Stage) -> Path | None:
+        steps = self.steps()
+        start = POSITIONS[slug(stage.first)]
+        before = [s.state for s in steps if s.state and POSITIONS.get(s.slug, start) < start]
+        if before:
+            return before[-1]
+        return next((s.path / "state_in.json" for s in steps), None)
+
+    def ended(self, any_steps: bool) -> bool:
+        """Call this after a flow. Returns whether the changed settings were dropped."""
+        if not any_steps:
+            dropped = self.overrides != self._previous_overrides
+            self.overrides = self._previous_overrides
+            return dropped
+        text = json.dumps({"overrides": self.overrides}, indent=2)
+        (self.run_dir / SETTINGS_FILE).write_text(text + "\n")
+        return False
+
+    def status(self, index: int) -> str:
+        stage = STAGES[index]
+        history = attempts(self.run_dir, stage)
+        if self.done(stage):
+            return "done"
+        if history and history[-1].current:
+            return "not finished"
+        if index == self.next_stage():
+            return "next"
+        return "outdated" if history else "-"
+
+    def values(self, stage: Stage) -> dict[str, str]:
+        """The settings of the stage, as they'd be used now."""
+        config = load_config(self.run_dir)
+        return {
+            s.name: self.overrides.get(s.name, format_value(config.get(s.name)))
+            for s in stage.settings
+        }
+
+    def describe(self, index: int) -> str:
+        stage = STAGES[index]
+        parts = [stage.about]
+        history = [a for a in attempts(self.run_dir, stage) if a.complete]
+        if history:
+            parts.append(self._compare(stage, history[-MAX_ATTEMPTS:]))
+            parts.append(f"WHAT TO LOOK AT\n{stage.look_at}")
+            if picture := self._draw(stage, history[-1]):
+                parts.append(picture)
+        if stage.settings:
+            values = self.values(stage)
+            lines = []
+            for setting in stage.settings:
+                changed = " (changed)" if setting.name in self.overrides else ""
+                value = values[setting.name] or "not set"
+                lines.append(f"{setting.name} = {value}{changed}\n    {setting.hint}")
+            parts.append("SETTINGS (press e to change them)\n" + "\n".join(lines))
+        return "\n\n".join(parts)
+
+    def _compare(self, stage: Stage, history: list[Attempt]) -> str:
+        """The numbers of each attempt next to each other, and what was different."""
+        rows = [(label, [_figure(a, metric, fmt) for a in history])
+                for label, metric, fmt in stage.figures]  # fmt: skip
+        rows.append(("Time", [duration(a.seconds) for a in history]))
+        if len(history) > 1:
+            for setting in stage.settings:
+                values = [format_value(a.config.get(setting.name)) or "not set" for a in history]
+                if len(set(values)) > 1:
+                    rows.append((setting.name, values))
+        heads = [""] * len(history)
+        if len(history) > 1:
+            heads = [f"try {i}" for i in range(1, len(history))] + ["latest"]
+        rows.insert(0, ("RESULT", heads))
+        first = max(len(label) for label, _ in rows) + 2
+        widths = [max(len(values[i]) for _, values in rows) + 2 for i in range(len(history))]
+        return "\n".join(
+            (label.ljust(first) + "".join(v.ljust(w) for v, w in zip(values, widths))).rstrip()
+            for label, values in rows
+        )
+
+    def _draw(self, stage: Stage, attempt: Attempt) -> str:
+        file = attempt.file("*.def")
+        if not file:
+            return ""
+        layout = read_layout(file)
+        if stage.name == "Floorplan":
+            return draw(layout)
+        if stage.name == "Power grid":
+            return draw(layout, straps=True)
+        sizes = read_cell_sizes(tuple(attempt.config.get("CELL_LEFS") or []))
+        marks = []
+        if stage.name == "Routing" and attempt.current:
+            for violation in find_violations(self.run_dir).all:
+                if isinstance(violation, Spot):
+                    left, bottom, right, top = violation.box
+                    marks.append(((left + right) / 2, (bottom + top) / 2))
+                elif violation.position:
+                    marks.append(violation.position)
+        return draw(layout, sizes, clock=stage.name == "Clock tree", marks=marks)
+
+
+def format_value(value: object) -> str:
+    """As LibreLane wants it on the command line."""
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _figure(attempt: Attempt, metric: str, fmt: str) -> str:
+    value = attempt.metrics.get(metric)
+    # OpenROAD gives 1e30 or so if there are no paths.
+    if value is None or (isinstance(value, (int, float)) and abs(value) > 1e20):
+        return "-"
+    return fmt.format(value)

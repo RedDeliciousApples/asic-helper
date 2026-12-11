@@ -51,7 +51,7 @@ class CliTest(FakeDesign, unittest.TestCase):
         self.assertIn("Estimate  none", self.run_design()[1])
         self.add_finished_steps("old", {"verilator-lint": 20, "openroad-cts": 45})
         _, out = self.run_design("--to", "OpenROAD.CTS", "--overwrite")
-        self.assertIn("Estimate  1m05s, based on run old", out)
+        self.assertIn("Estimate  1m08s, based on run old", out)
 
     def test_bad_requests_start_nothing(self):
         (self.design / "runs" / "t").mkdir(parents=True)

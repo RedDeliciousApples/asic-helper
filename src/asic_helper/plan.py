@@ -23,9 +23,21 @@ class Request:
     overrides: list[str] = field(default_factory=list)
     overwrite: bool = False
 
+    @property
+    def config_file(self) -> Path:
+        return self.config / "config.json" if self.config.is_dir() else self.config
+
+    @property
+    def existing_run(self) -> Path | None:
+        """The run named by the tag, if it's there and isn't going to be overwritten."""
+        if not self.tag or self.overwrite:
+            return None
+        run_dir = self.config_file.resolve().parent / "runs" / self.tag
+        return run_dir if run_dir.is_dir() else None
+
     def plan(self) -> tuple[Flow, Estimate | None]:
         """Raises PlanError if this can't be run."""
-        config = self.config / "config.json" if self.config.is_dir() else self.config
+        config = self.config_file
         if not config.is_file():
             raise PlanError(f"{config} does not exist")
         if self.from_step and not self.tag:

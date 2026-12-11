@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from asic_helper.estimate import duration, estimate
+from asic_helper.estimate import STARTUP, duration, estimate
 
 
 class EstimateTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class EstimateTest(unittest.TestCase):
 
     def check(self, from_step, to_step, seconds, tag):
         result = estimate(self.runs, from_step, to_step)
-        self.assertEqual((result.seconds, result.based_on), (seconds, tag))
+        self.assertEqual((result.seconds, result.based_on), (seconds + STARTUP, tag))
 
     def test_estimates(self):
         self.check(None, None, 3631.5, "new")  # the partial run is newer, but not a full run

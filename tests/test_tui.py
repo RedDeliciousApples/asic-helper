@@ -100,7 +100,8 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
     async def test_everything_fits_on_the_screen(self):
         app = self.app()
         async with app.run_test(size=(100, 30)) as pilot:
-            tabs = {"1": "#messages", "2": "#log", "3": "#results", "4": "#warnings", "5": "#violations"}
+            tabs = {"1": "#messages", "2": "#log", "3": "#results", "4": "#warnings", "5": "#violations",
+                    "6": "#stages"}
             for key, selector in tabs.items():
                 await pilot.press(key)
                 await pilot.pause()
@@ -113,15 +114,15 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(120, 40)) as pilot:
             tabs = app.query_one(TabbedContent)
             seen = []
-            for _ in range(5):
+            for _ in range(6):
                 await pilot.press("right")
                 await pilot.pause()
                 seen.append(tabs.active)
-            order = ["log-tab", "results-tab", "warnings-tab", "violations-tab", "messages-tab"]
-            self.assertEqual(seen, order)
+            order = ["log", "results", "warnings", "violations", "stages", "messages"]
+            self.assertEqual(seen, [f"{name}-tab" for name in order])
             await pilot.press("left")
             await pilot.pause()
-            self.assertEqual(tabs.active, "violations-tab")
+            self.assertEqual(tabs.active, "stages-tab")
             # Also when a log has the focus.
             await pilot.press("2")
             await pilot.pause()
@@ -167,6 +168,98 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
         log = (self.design / "asic-helper-logs" / "tui.log").read_text()
         self.assertIn("ZeroDivisionError", log)
+
+    async def ended(self, app, pilot):
+        """Wait for a flow that was just started. The last one may have been a while ago."""
+        calls = self.design / "calls"
+        self.flows = getattr(self, "flows", 0) + 1
+        await self.wait_for(
+            pilot,
+            lambda: calls.exists()
+            and len(calls.read_text().splitlines()) == self.flows
+            and not app.running,
+        )
+
+    def stages(self, app):
+        table = app.query_one("#stages DataTable")
+        return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+
+    async def test_interactive(self):
+        self.use_staged_librelane()
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("e")  # nothing to change yet
+            self.assertEqual(len(app.screen_stack), 1)
+            for _ in range(3):
+                await pilot.press("n")
+                await self.ended(app, pilot)
+            self.assertEqual(self.stages(app)[:4], ["done", "done", "done", "next"])
+            self.assertEqual(app.query_one(TabbedContent).active, "stages-tab")
+            self.assertIn("Power grid done", self.text(app, "#status"))
+            self.assertIn("power and ground straps", self.text(app, "#stages .details"))
+            self.assertEqual(len(self.steps(app)), 23)
+
+            # The stage that was just done is selected. Keys go to the form, not the app.
+            await pilot.press("e")
+            await pilot.pause()
+            fields = {field.name: field for field in app.screen.query("Input")}
+            self.assertEqual(app.focused, fields["PDN_VPITCH"])
+            await pilot.press("end", "2", "left", "right", "3", "enter")
+            await self.ended(app, pilot)
+            self.assertIn("PDN_VPITCH=123", (self.design / "calls").read_text())
+            self.assertIn("Not from your config file: PDN_VPITCH=123", self.text(app, "#stages .summary"))
+            self.assertRegex(self.text(app, "#stages .details"), r"PDN_VPITCH +1 +123\n")
+            self.assertEqual(len(self.steps(app)), 23)  # the outdated ones aren't listed
+
+            # Something LibreLane refuses.
+            await pilot.press("e")
+            await pilot.pause()
+            await pilot.press("end", *["backspace"] * 3, "b", "a", "d", "enter")
+            await self.ended(app, pilot)
+            self.assertEqual(app.query_one(TabbedContent).active, "messages-tab")
+            self.assertIn("invalid", self.text(app, "#messages"))
+            self.assertEqual(app.session.overrides, {"PDN_VPITCH": "123"})
+            self.assertEqual(len(self.steps(app)), 23)
+
+            # Cancelling does nothing.
+            calls = (self.design / "calls").read_text()
+            await pilot.press("6", "e")
+            await pilot.pause()
+            await pilot.press("9", "escape")
+            await pilot.pause()
+            self.assertEqual(len(app.screen_stack), 1)
+            self.assertEqual((self.design / "calls").read_text(), calls)
+
+            await pilot.press("c")
+            await self.ended(app, pilot)
+            self.assertEqual(set(self.stages(app)), {"done"})
+            self.assertIn("Finished", self.text(app, "#status"))
+
+    async def test_flow_ends_behind_the_command_palette(self):
+        self.use_staged_librelane()
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("n", "ctrl+p")
+            await self.ended(app, pilot)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertEqual(self.stages(app)[:2], ["done", "next"])
+
+    async def test_open_an_existing_run(self):
+        self.use_staged_librelane()
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("n")
+            await self.ended(app, pilot)
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            self.assertIn("Opened", self.text(app, "#status"))
+            self.assertEqual(self.stages(app)[:2], ["done", "next"])
+            self.assertEqual(len(self.steps(app)), 12)
+            await pilot.press("n")
+            await self.ended(app, pilot)
+            self.assertEqual(self.stages(app)[:3], ["done", "done", "next"])
 
     async def start_hanging_run(self, app, pilot):
         os.environ["FAKE_MODE"] = "hang"

@@ -1,8 +1,9 @@
 # asic-helper
 
 A terminal front end for the [LibreLane](https://github.com/librelane/librelane) RTL-to-GDSII flow.
-The goal is an interactive TUI for floorplanning, power distribution, CTS, and fixing DRC and antenna
-violations. For now it runs the flow, shows its progress, and summarizes the results.
+It runs the flow in one go or stage by stage, so you can look at the floorplan, power grid, placement or
+clock tree, change settings, and do only that stage again. It also explains warnings, and shows where DRC
+and antenna violations are.
 
 ## Usage
 
@@ -15,9 +16,9 @@ uv run asic-helper run examples/dma_fifo                  # the same flow, as pl
 uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary again
 ```
 
-In the TUI, `r` runs the flow and `s` stops it. Select a step with the arrow keys and press enter to see
-its log, also while it's running. The left and right arrow keys, or `1` to `5`, switch
-between messages, the log, results, warnings and violations.
+In the TUI, `r` runs the whole flow and `s` stops it. Select a step with the arrow keys and press enter to see
+its log, also while it's running. The left and right arrow keys, or `1` to `6`, switch
+between messages, the log, results, warnings, violations and stages.
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
@@ -25,7 +26,7 @@ Results go to `runs/<tag>/` next to the config, including LibreLane's and the to
 LibreLane printed, and what asic-helper did, is in `asic-helper-logs/<tag>.log`. That's also where to
 look if LibreLane didn't start or the TUI crashed.
 
-To stop partway, look around, and continue:
+To stop partway and continue without the TUI:
 
 ```sh
 uv run asic-helper run examples/dma_fifo --tag try1 --to OpenROAD.GeneratePDN
@@ -37,6 +38,23 @@ To try a setting without editing the config: `--set FP_CORE_UTIL=50`.
 Before it starts, a run shows how long it should take. That's the sum of its steps' times in the
 latest run in `runs/` that did all of them, so it also works with `--from` and `--to`. It doesn't
 account for changes to the RTL or config since then, and there's no estimate for a design's first run.
+
+## Stage by stage
+
+In the TUI, `n` runs the next stage and then pauses: synthesis, floorplan, power grid, placement, clock
+tree, routing, finish. The Stages tab shows the numbers that matter for it, what to look at, a map of the
+layout, and its settings.
+
+- `e` or enter: change the settings of the selected stage, and do it again. It starts from the result of
+  the stage before. The numbers of the last tries are shown next to each other, with what was different.
+- `n`: the next stage. After a stage is done again, the later ones are outdated, so they're next.
+- `c`: run the rest without pausing.
+
+Changed settings stay with the run, in `runs/<tag>/asic-helper.json`. Your config file isn't changed, so
+copy the ones you want to keep. `r` starts a new run without them.
+
+To open a run you did earlier: `uv run asic-helper tui <design> --tag <tag>`. This works for runs of
+LibreLane's Classic flow.
 
 ## Warnings, explained
 
@@ -87,6 +105,8 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 - `runner.py` starts LibreLane and yields events.
 - `results.py` reads metrics and errors from a run directory.
 - `findings.py` finds a run's warnings, and `explanations.py` says what they mean.
+- `session.py` runs a flow stage by stage. `stages.py` has the stages and their settings, `history.py`
+  works out which steps still count after doing one again, and `layout.py` draws the map.
 - `violations.py` finds DRC and antenna violations.
 - `estimate.py` predicts how long a run will take.
 - `cli.py` is the command line, and `tui.py` is the full-screen interface.
@@ -95,5 +115,5 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 
 ```sh
 uv run python -m unittest discover tests              # seconds, uses a fake LibreLane
-REAL_FLOW=1 uv run python -m unittest discover tests  # also runs two examples through the real flow
+REAL_FLOW=1 uv run python -m unittest discover tests  # also the real flow, about 4 minutes
 ```

@@ -2,6 +2,9 @@ import asyncio
 import signal
 import time
 import traceback
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from rich.text import Text
@@ -9,7 +12,20 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import DataTable, Footer, Header, Log, RichLog, Static, TabbedContent, TabPane
+from textual.screen import ModalScreen
+from textual.widgets import (
+    Button,
+    DataTable,
+    Footer,
+    Header,
+    Input,
+    Label,
+    Log,
+    RichLog,
+    Static,
+    TabbedContent,
+    TabPane,
+)
 
 from . import results
 from .estimate import Estimate, duration
@@ -26,9 +42,12 @@ from .runner import (
     StepStarted,
     log_line,
 )
+from .session import Session
+from .stages import POSITIONS, STAGES, Stage, slug
 from .violations import find_violations
 
 LEVEL_STYLES = {"WARNING": "yellow", "ERROR": "bold red", "CRITICAL": "bold red"}
+STATUS_STYLES = {"done": "green", "running": "bold", "not finished": "yellow", "outdated": "yellow"}
 VERDICT_STYLES = {FIX: "bold red", CHECK: "yellow"}
 MAX_LOG_BYTES = 500_000  # of a step's log when it's opened; detailed routing's can be huge
 
@@ -70,7 +89,8 @@ class Browser(Vertical):
     def __init__(self, columns: list[str], id: str):
         super().__init__(id=id)
         self._columns = columns
-        self._details: list[str] = []
+        self._details: list[str | Callable[[], str]] = []
+        self._key: object = []
 
     def compose(self) -> ComposeResult:
         yield Static("Nothing yet.", classes="summary", markup=False)
@@ -81,25 +101,93 @@ class Browser(Vertical):
     def on_mount(self) -> None:
         self.query_one(DataTable).add_columns(*self._columns)
 
-    def show(self, summary: str, rows: list[tuple[Text | str, ...]], details: list[str]) -> None:
+    @property
+    def cursor(self) -> int:
+        return self.query_one(DataTable).cursor_row
+
+    def show(
+        self,
+        summary: str,
+        rows: list[tuple[Text | str, ...]],
+        details: list[str] | list[Callable[[], str]],
+        key: object = None,
+        cursor: int = 0,
+    ) -> None:
+        """Details can be functions, which are called when the item is selected. Then there has to be
+        a key, that changes whenever they would return something else."""
         if len(rows) > self.MAX_ROWS:
             summary += f"\nOnly the first {self.MAX_ROWS} are shown."
         self.query_one(".summary", Static).update(summary)
-        if details == self._details:
+        if key is None:
+            key = details
+        if key == self._key:
             return  # keep the cursor where it is
-        self._details = details
+        self._key, self._details = key, details
         table = self.query_one(DataTable)
         table.clear()
         self.query_one(".details", Static).update("")
         for row in rows[: self.MAX_ROWS]:
             table.add_row(*(Text(cell) if isinstance(cell, str) else cell for cell in row))
+        if cursor:
+            table.move_cursor(row=cursor)
 
     @on(DataTable.RowHighlighted)
     def show_details(self, event: DataTable.RowHighlighted) -> None:
         event.stop()
         if 0 <= event.cursor_row < len(self._details):
-            self.query_one(".details", Static).update(self._details[event.cursor_row])
+            details = self._details[event.cursor_row]
+            self.query_one(".details", Static).update(details if isinstance(details, str) else details())
             self.query_one(VerticalScroll).scroll_home(animate=False)
+
+
+class SettingsForm(ModalScreen[dict[str, str] | None]):
+    """Returns the settings that were changed, or None if it was cancelled."""
+
+    CSS = """
+    SettingsForm { align: center middle; }
+    #form { width: 90; max-width: 95%; height: auto; max-height: 90%; padding: 1 2;
+            background: $surface; border: solid $primary; }
+    #form VerticalScroll { height: auto; max-height: 100%; }
+    #form .hint { color: $text-muted; margin-bottom: 1; }
+    #form Input { height: 1; border: none; background: $boost; }
+    #form Input:focus { background: $primary-muted; }
+    #form Horizontal { height: auto; margin-top: 1; }
+    #form Button { margin-right: 2; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+    AUTO_FOCUS = "Input, #run"
+
+    def __init__(self, stage: Stage, values: dict[str, str], note: str):
+        super().__init__()
+        self._stage, self._values, self._note = stage, values, note
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="form"):
+            yield Label(f"{self._stage.name}: settings\n{self._note}\n", markup=False)
+            for setting in self._stage.settings:
+                yield Label(setting.name)
+                yield Input(self._values[setting.name], name=setting.name, select_on_focus=False)
+                yield Label(setting.hint, classes="hint", markup=False)
+            yield Label("Empty a field to go back to your config file. Enter: run. Escape: cancel.")
+            with Horizontal():
+                yield Button("Run this stage", variant="primary", id="run")
+                yield Button("Cancel", id="cancel")
+
+    def on_input_submitted(self) -> None:
+        self._submit()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "run":
+            self._submit()
+        else:
+            self.dismiss(None)
+
+    def _submit(self) -> None:
+        values = {field.name or "": field.value.strip() for field in self.query(Input)}
+        self.dismiss({name: v for name, v in values.items() if v != self._values[name]})
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class AsicHelper(App[None]):
@@ -111,27 +199,34 @@ class AsicHelper(App[None]):
     #results { padding: 1; width: 1fr; }
     """
     BINDINGS = [
-        ("r", "run_flow", "Run"),
+        ("r", "run_flow", "Run all"),
+        ("n", "next_stage", "Next stage"),
+        ("e", "edit_stage", "Change & redo"),
+        ("c", "run_rest", "Run the rest"),
         ("s", "stop_flow", "Stop"),
         # With priority, because lists and logs use these keys to scroll sideways.
-        Binding("left", "next_tab(-1)", "Previous tab", key_display="←", priority=True),
-        Binding("right", "next_tab(1)", "Next tab", key_display="→", priority=True),
+        Binding("left", "next_tab(-1)", "Previous tab", key_display="←", show=False, priority=True),
+        Binding("right", "next_tab(1)", "Next tab", key_display="→", show=False, priority=True),
         Binding("1", "show_tab('messages-tab')", "Messages", show=False),
         Binding("2", "show_tab('log-tab')", "Step log", show=False),
         Binding("3", "show_tab('results-tab')", "Results", show=False),
         Binding("4", "show_tab('warnings-tab')", "Warnings", show=False),
         Binding("5", "show_tab('violations-tab')", "Violations", show=False),
+        Binding("6", "show_tab('stages-tab')", "Stages", show=False),
         ("q", "quit", "Quit"),
     ]
 
     def __init__(self, request: Request):
         super().__init__()
         self.request = request
-        self.flow: Flow | None = None  # the current or last run
+        self.flow: Flow | None = None  # the current or last one
+        self.session: Session | None = None  # the run it belongs to, which can have had more flows
         self.running = False
         self._stop_requested = False
         self._quit_requested = False
         self._expected: Estimate | None = None
+        self._stages: tuple[int, int] | None = None  # first and last, if not running everything
+        self._steps_started = 0
         self._began = 0.0
         self._current_step = ""
         self._step_dirs: list[Path] = []  # by row
@@ -154,6 +249,8 @@ class AsicHelper(App[None]):
                     yield Browser(["Verdict", "Code", "Times", "Meaning"], id="warnings")
                 with TabPane("Violations", id="violations-tab"):
                     yield Browser(["Layer", "At (um)", "What"], id="violations")
+                with TabPane("Stages", id="stages-tab"):
+                    yield Browser(["Stage", "Status"], id="stages")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -162,7 +259,14 @@ class AsicHelper(App[None]):
         table.add_column("Step", width=32, key="step")
         table.add_column("Time", width=8, key="time")
         table.focus()
-        self.set_status("Press r to run the flow.")
+        if run := self.request.existing_run:
+            self.session = Session(self.request, run.name)
+            self.load_steps()
+            self.show_results()
+            self.set_status(f"Opened {run}. {self.what_next()}")
+            self.call_after_refresh(self.show_stage)
+        else:
+            self.set_status("Press r to run the whole flow, or n to go through it stage by stage.")
         self.set_interval(0.5, self.refresh_live)
         # The flow is in its own process group, so it would outlive a closed terminal.
         for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -171,35 +275,117 @@ class AsicHelper(App[None]):
     # Running
 
     def action_run_flow(self) -> None:
-        if self.running:
-            self.notify("The flow is already running.", severity="warning")
+        if self.refuse_if_running():
             return
         try:
-            flow, self._expected = self.request.plan()
+            flow, expected = self.request.plan()
         except PlanError as e:
             self.notify(str(e), severity="error", markup=False)
             return
+        # Only this flow overwrites, not a stage that's done again later.
+        request = replace(self.request, overwrite=False)
+        self.session = Session(request, flow.run_dir.name, fresh=not self.request.from_step)
+        self.begin(flow, expected, None)
 
-        self.flow = flow
+    def action_next_stage(self) -> None:
+        if self.refuse_if_running():
+            return
+        if self.session is None:
+            tag = self.request.tag or datetime.now().strftime("RUN_%Y-%m-%d_%H-%M-%S")
+            self.session = Session(self.request, tag, fresh=True)
+            if self.request.overwrite:
+                self.run_stages(0, 0)
+                return
+        stage = self.session.next_stage()
+        if stage is None:
+            self.notify("All stages are done. Select one and press e to do it again.")
+        else:
+            self.run_stages(stage, stage)
+
+    def action_run_rest(self) -> None:
+        if self.refuse_if_running():
+            return
+        stage = self.session.next_stage() if self.session else 0
+        if self.session is None:
+            self.action_run_flow()
+        elif stage is None:
+            self.notify("All stages are done. Select one and press e to do it again.")
+        else:
+            self.run_stages(stage, len(STAGES) - 1)
+
+    def action_edit_stage(self) -> None:
+        if self.refuse_if_running():
+            return
+        if self.session is None or not results.load_config(self.session.run_dir):
+            self.notify("Press n first, to run the first stage.")
+            return
+        if self.query_one(TabbedContent).active != "stages-tab":
+            self.action_show_tab("stages-tab")  # so it's clear which stage it's about
+            self.notify("Select a stage, and press e again.")
+            return
+        index = self.query_one("#stages", Browser).cursor
+        stage, ready = STAGES[index], self.session.next_stage()
+        if ready is not None and index > ready:
+            self.notify(f"{STAGES[ready].name} has to be done first.", severity="warning")
+            return
+        later = [s.name for i, s in enumerate(STAGES) if i > index and self.session.done(s)]
+        note = f"After this, these have to be done again: {', '.join(later)}." if later else ""
+
+        def run(changes: dict[str, str] | None) -> None:
+            if changes is not None:
+                self.run_stages(index, index, changes)
+
+        self.push_screen(SettingsForm(stage, self.session.values(stage), note), run)
+
+    def run_stages(self, first: int, last: int, changes: dict[str, str] | None = None) -> None:
+        assert self.session
+        try:
+            flow, expected = self.session.start(first, last, changes)
+        except PlanError as e:
+            self.notify(str(e), severity="error", markup=False)
+            return
+        self.begin(flow, expected, (first, last))
+        if changes:
+            flow.log("Changed " + ", ".join(f"{k} to {v or 'default'}" for k, v in changes.items()))
+
+    def refuse_if_running(self) -> bool:
+        if self.running:
+            self.notify("The flow is already running.", severity="warning")
+        return self.running
+
+    def begin(self, flow: Flow, expected: Estimate | None, stages: tuple[int, int] | None) -> None:
+        self.flow, self._expected, self._stages = flow, expected, stages
         self.running = True
         self._stop_requested = self._quit_requested = False
         self._began = time.monotonic()
         self._current_step = "Starting LibreLane"
+        self._steps_started = 0
         self._filter = MessageFilter()
-        self._step_dirs = []
-        self._tail = None
-        self.query_one("#steps", DataTable).clear()
+        self.load_steps(before=STAGES[stages[0]].first if stages else None)
         self.query_one("#messages", RichLog).clear()
-        self.query_one("#log", Log).clear()
-        self.query_one("#results", Static).update("No results yet.")
-        for browser in self.query(Browser):
-            browser.show("Nothing yet.", [], [])
+        if not stages or stages[0] == 0:
+            self.query_one("#results", Static).update("No results yet.")
+            for browser in self.query(Browser):
+                browser.show("Nothing yet.", [], [])
         self.refresh_live()
-        if self._expected:
-            flow.log(
-                f"Estimate {duration(self._expected.seconds)}, based on run {self._expected.based_on}"
-            )
+        self.refresh_stages()
+        if expected:
+            flow.log(f"Estimate {duration(expected.seconds)}, based on run {expected.based_on}")
         self.follow_flow(flow)
+
+    def load_steps(self, before: str | None = None) -> None:
+        """List the steps that are already done. With `before`, only those before that step."""
+        table = self.query_one("#steps", DataTable)
+        table.clear()
+        self.query_one("#log", Log).clear()
+        self._step_dirs, self._tail = [], None
+        for step in self.session.steps() if self.session else []:
+            if before and POSITIONS.get(step.slug, 0) >= POSITIONS[slug(before)]:
+                break
+            took = "-" if step.seconds is None else f"{step.seconds:.1f}s"
+            self._step_dirs.append(step.path)
+            table.add_row(step.name, Text(took, justify="right"))
+        table.move_cursor(row=table.row_count - 1)
 
     @work(thread=True)
     def follow_flow(self, flow: Flow) -> None:
@@ -217,6 +403,9 @@ class AsicHelper(App[None]):
         if isinstance(event, StepStarted):
             following = table.cursor_row >= table.row_count - 1
             self._current_step = event.step
+            self._steps_started += 1
+            if any(event.step == stage.first for stage in STAGES):
+                self.refresh_stages()
             self._step_dirs.append(event.dir)
             table.add_row(event.step, Text("...", justify="right"))
             if following:  # unless the user went back to look at an earlier step
@@ -228,29 +417,66 @@ class AsicHelper(App[None]):
             self.query_one("#messages", RichLog).write(text)
 
     def flow_ended(self, flow: Flow, error: str) -> None:
+        assert self.session
         self.running = False
         self.refresh_log()
         took = duration(time.monotonic() - self._began)
+        dropped = self.session.ended(any_steps=self._steps_started > 0)
+        stage_done = self._stages is not None and self.session.done(STAGES[self._stages[1]])
         if error:
             self.set_status(f"Couldn't start: {error}")
         elif self._stop_requested:
             self.mark_unfinished_step("stopped", "yellow")
-            self.set_status(f"Stopped after {took}. Finished steps are kept in {flow.run_dir}")
-        elif flow.returncode == 0:
+            self.set_status(f"Stopped after {took}. {self.what_next()}")
+        elif flow.returncode == 0 or stage_done:
             if self._expected:
                 took += f" (estimate was {duration(self._expected.seconds)})"
-            self.set_status(f"Finished in {took}: {flow.run_dir}")
+            errors = "" if flow.returncode == 0 else ", WITH ERRORS,"
+            if self._stages and self.session.next_stage() is not None:
+                name = STAGES[self._stages[1]].name
+                self.set_status(f"{name} done{errors} in {took}. {self.what_next()}")
+            else:
+                self.set_status(f"Finished{errors} in {took}: {flow.run_dir}")
         else:
             self.mark_unfinished_step("failed", "bold red")
             self.set_status(f"FAILED (exit code {flow.returncode}) after {took}: {flow.run_dir}")
 
-        if self._step_dirs:
-            errors = results.error_summary(flow.run_dir) if flow.returncode != 0 else ""
-            summary = results.summary(flow.run_dir)
-            self.query_one("#results", Static).update(f"{errors}\n\n{summary}".lstrip("\n"))
-            self.refresh_browsers()
-            if not self._stop_requested:
+        if self._steps_started:
+            self.show_results(with_errors=flow.returncode != 0)
+            if self._stages and self._stages[1] < len(STAGES) - 1:
+                self.show_stage(self._stages[1])
+            elif not self._stop_requested:
                 self.action_show_tab("results-tab")
+        else:
+            self.load_steps()
+            if self._step_dirs:
+                self.show_results()
+            self.action_show_tab("messages-tab")
+            if dropped:
+                self.notify("LibreLane didn't accept that, so the settings are back as they were.")
+
+    def what_next(self) -> str:
+        assert self.session
+        stage = self.session.next_stage()
+        if stage is None:
+            return "All stages are done. e: change settings and do a stage again"
+        return f"n: {STAGES[stage].name}, e: change settings and redo, c: run the rest"
+
+    def show_results(self, with_errors: bool = False) -> None:
+        assert self.session
+        errors = results.error_summary(self.session.run_dir) if with_errors else ""
+        summary = results.summary(self.session.run_dir)
+        self.query_one("#results", Static).update(f"{errors}\n\n{summary}".lstrip("\n"))
+        self.refresh_browsers()
+
+    def show_stage(self, index: int | None = None) -> None:
+        """Go to the stage that was done last, if there's no index."""
+        assert self.session
+        if index is None:
+            ready = self.session.next_stage()
+            index = max(0, (len(STAGES) if ready is None else ready) - 1)
+        self.refresh_stages(index)
+        self.action_show_tab("stages-tab")
 
     def action_stop_flow(self) -> None:
         if self.running and self.flow and not self._stop_requested:
@@ -315,10 +541,34 @@ class AsicHelper(App[None]):
         if self._step_dirs and not (self._step_dirs[-1] / "state_out.json").exists():
             self.set_step_time(text, style)
 
-    def refresh_browsers(self) -> None:
-        if not self.flow:
+    def refresh_stages(self, cursor: int | None = None) -> None:
+        if not self.session:
             return
-        findings = find_warnings(self.flow.run_dir)
+        session, browser = self.session, self.query_one("#stages", Browser)
+        statuses = [session.status(i) for i in range(len(STAGES))]
+        if self.running and (current := session.next_stage()) is not None:
+            statuses[current] = "running"
+        if cursor is None:
+            cursor = browser.cursor
+        changed = ", ".join(f"{name}={value}" for name, value in session.overrides.items())
+        browser.show(
+            f"Run {session.run_dir.name}. Enter or e: change the settings of a stage and do it again."
+            + (f"\nNot from your config file: {changed}" if changed else ""),
+            [
+                (stage.name, Text(status, style=STATUS_STYLES.get(status, "")))
+                for stage, status in zip(STAGES, statuses)
+            ],
+            [lambda i=i: session.describe(i) for i in range(len(STAGES))],
+            key=(statuses, [step.number for step in session.steps()], self.running, cursor),
+            cursor=cursor,
+        )
+
+    def refresh_browsers(self) -> None:
+        if not self.session:
+            return
+        self.refresh_stages()
+        run_dir = self.session.run_dir
+        findings = find_warnings(run_dir)
         self.query_one("#warnings", Browser).show(
             "The most serious ones are first." if findings else "No warnings.",
             [
@@ -332,7 +582,7 @@ class AsicHelper(App[None]):
             ],
             [describe(f) for f in findings],
         )
-        violations = find_violations(self.flow.run_dir)
+        violations = find_violations(run_dir)
         self.query_one("#violations", Browser).show(
             violations.summary(),
             [(v.layer, v.location, v.title) for v in violations.all],
@@ -346,15 +596,21 @@ class AsicHelper(App[None]):
             self._tail = LogTail(self._step_dirs[event.cursor_row])
             self.refresh_log()
 
+    @on(DataTable.RowSelected, "#stages DataTable")
+    def edit_selected_stage(self) -> None:
+        self.action_edit_stage()
+
     @on(DataTable.RowSelected, "#steps")
     def open_step_log(self) -> None:
         self.action_show_tab("log-tab")
 
     def action_show_tab(self, tab: str) -> None:
+        # The arrow keys should work on the list that goes with the tab. But first, take the focus out
+        # of the old tab, because Textual goes back to a tab when something in it gets the focus.
+        self.screen_stack[0].set_focus(self.query_one("#steps"))
         self.query_one(TabbedContent).active = tab
-        # So the arrow keys work on the list that goes with the tab.
-        browsers = self.query_one(f"#{tab}").query(Browser)
-        (browsers.first().query_one(DataTable) if browsers else self.query_one("#steps")).focus()
+        if browsers := self.query_one(f"#{tab}").query(Browser):
+            browsers.first().query_one(DataTable).focus()
 
     def action_next_tab(self, step: int) -> None:
         tabs = [pane.id for pane in self.query(TabPane)]
@@ -362,8 +618,11 @@ class AsicHelper(App[None]):
         self.action_show_tab(tabs[(current + step) % len(tabs)])
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        # The command palette has a text field, which needs the arrow keys itself.
-        return not (action == "next_tab" and len(self.screen_stack) > 1)
+        # Not behind the settings form or the command palette, which need these keys themselves.
+        in_front = len(self.screen_stack) == 1
+        return in_front or action not in {
+            "next_tab", "show_tab", "run_flow", "next_stage", "edit_stage", "run_rest", "stop_flow",
+        }  # fmt: skip
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         if self.running and event.pane.query(Browser):
@@ -371,7 +630,8 @@ class AsicHelper(App[None]):
 
 
 def run_tui(request: Request) -> int:
-    request.plan()  # complain about bad arguments before taking over the screen
+    if not request.existing_run:
+        request.plan()  # complain about bad arguments before taking over the screen
     app = AsicHelper(request)
     try:
         app.run()

@@ -11,7 +11,12 @@ from asic_helper import results
 from asic_helper.estimate import estimate
 from asic_helper.explanations import ANTENNA, DRC_KINDS, EXPLANATIONS
 from asic_helper.findings import find_warnings
+from asic_helper.history import all_steps, current_steps
+from asic_helper.layout import read_layout
+from asic_helper.plan import Request
 from asic_helper.runner import Flow, StepFinished, StepStarted
+from asic_helper.session import Session
+from asic_helper.stages import POSITIONS, STAGES
 from asic_helper.violations import find_violations
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
@@ -27,6 +32,41 @@ class RealFlowTest(unittest.TestCase):
         flow = Flow(designs / example / "config.json", "t")
         self.addCleanup(flow.stop)
         return flow
+
+    def test_redo_the_power_grid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(Request(self.flow(tmp, "counter").config), "t")
+
+            def run(first, last, changes=None):
+                flow, _ = session.start(first, last, changes)
+                self.addCleanup(flow.stop)
+                list(flow.run())
+                session.ended(any_steps=True)
+                self.assertEqual(flow.returncode, 0)
+
+            def straps():
+                layout = session.done(STAGES[2]).file("*.def")
+                return sum(layer == "met4" for _, layer, _, _ in read_layout(layout).straps)
+
+            run(0, 2)
+            before = straps()
+            run(2, 2, {"PDN_VPITCH": "20", "PDN_VOFFSET": "5"})
+            self.assertGreater(straps(), before)
+            run(3, 4)
+            self.assertEqual(session.next_stage(), 5)
+            # The clock tree was built on the new grid.
+            layout = read_layout(session.done(STAGES[4]).file("*.def"))
+            self.assertEqual(sum(s[1] == "met4" for s in layout.straps), straps())
+            self.assertTrue(any(name.startswith("clkbuf_") for name, *_ in layout.cells))
+
+            # We know all steps, and which order they're in.
+            self.assertEqual({s.slug for s in all_steps(session.run_dir)} - POSITIONS.keys(), set())
+            positions = [POSITIONS[s.slug] for s in current_steps(session.run_dir)]
+            self.assertEqual(positions, sorted(set(positions)))
+            # Every number that a stage shows is there.
+            for stage in STAGES[:5]:
+                metrics = session.done(stage).metrics
+                self.assertEqual([m for _, m, _ in stage.figures if m not in metrics], [])
 
     def test_violations(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,6 +102,9 @@ class RealFlowTest(unittest.TestCase):
             self.assertEqual(on_disk - {e.dir for e in started}, set())
 
             metrics = results.load_metrics(flow.run_dir)
+            figures = {metric for stage in STAGES for _, metric, _ in stage.figures}
+            self.assertEqual(figures - metrics.keys(), set())
+            self.assertEqual({s.slug for s in all_steps(flow.run_dir)} - POSITIONS.keys(), set())
             self.assertEqual({name: metrics.get(m) for name, m in results.CHECKS},
                              {name: 0 for name, _ in results.CHECKS})
             self.assertTrue(results.find_gds(flow.run_dir))
@@ -74,6 +117,7 @@ class RealFlowTest(unittest.TestCase):
             config = json.loads((flow.run_dir / "resolved.json").read_text())
             explanations = [*EXPLANATIONS.values(), *DRC_KINDS.values(), ANTENNA]
             settings = {s for e in explanations for s in e.settings}
+            settings |= {s.name for stage in STAGES for s in stage.settings}
             self.assertEqual(settings - config.keys(), set())
 
             self.assertIsNotNone(estimate(flow.run_dir.parent, None, None))
