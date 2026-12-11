@@ -16,8 +16,8 @@ uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary
 ```
 
 In the TUI, `r` runs the flow and `s` stops it. Select a step with the arrow keys and press enter to see
-its log, also while it's running. `1` to `5` switch between messages, the log, results,
-warnings and violations.
+its log, also while it's running. The left and right arrow keys, or `1` to `5`, switch
+between messages, the log, results, warnings and violations.
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.

@@ -108,6 +108,38 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(region.width, 0)
                 self.assertLessEqual(region.right, 100, selector)
 
+    async def test_arrow_keys_switch_tabs(self):
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            tabs = app.query_one(TabbedContent)
+            seen = []
+            for _ in range(5):
+                await pilot.press("right")
+                await pilot.pause()
+                seen.append(tabs.active)
+            order = ["log-tab", "results-tab", "warnings-tab", "violations-tab", "messages-tab"]
+            self.assertEqual(seen, order)
+            await pilot.press("left")
+            await pilot.pause()
+            self.assertEqual(tabs.active, "violations-tab")
+            # Also when a log has the focus.
+            await pilot.press("2")
+            await pilot.pause()
+            await pilot.click("#log")
+            await pilot.pause()
+            self.assertEqual(app.focused.id, "log")
+            await pilot.press("right")
+            await pilot.pause()
+            self.assertEqual(tabs.active, "results-tab")
+
+            # In the command palette, they move the text cursor.
+            await pilot.press("ctrl+p")
+            await pilot.pause()
+            await pilot.press("a", "b", "left", "c")
+            await pilot.pause()
+            self.assertEqual(app.screen.query_one("Input").value, "acb")
+            self.assertEqual(tabs.active, "results-tab")
+
     async def test_failed_run(self):
         os.environ["FAKE_MODE"] = "fail"
         app = self.app()

@@ -7,6 +7,7 @@ from pathlib import Path
 from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Header, Log, RichLog, Static, TabbedContent, TabPane
 
@@ -112,11 +113,14 @@ class AsicHelper(App[None]):
     BINDINGS = [
         ("r", "run_flow", "Run"),
         ("s", "stop_flow", "Stop"),
-        ("1", "show_tab('messages-tab')", "Messages"),
-        ("2", "show_tab('log-tab')", "Step log"),
-        ("3", "show_tab('results-tab')", "Results"),
-        ("4", "show_tab('warnings-tab')", "Warnings"),
-        ("5", "show_tab('violations-tab')", "Violations"),
+        # With priority, because lists and logs use these keys to scroll sideways.
+        Binding("left", "next_tab(-1)", "Previous tab", key_display="←", priority=True),
+        Binding("right", "next_tab(1)", "Next tab", key_display="→", priority=True),
+        Binding("1", "show_tab('messages-tab')", "Messages", show=False),
+        Binding("2", "show_tab('log-tab')", "Step log", show=False),
+        Binding("3", "show_tab('results-tab')", "Results", show=False),
+        Binding("4", "show_tab('warnings-tab')", "Warnings", show=False),
+        Binding("5", "show_tab('violations-tab')", "Violations", show=False),
         ("q", "quit", "Quit"),
     ]
 
@@ -351,6 +355,15 @@ class AsicHelper(App[None]):
         # So the arrow keys work on the list that goes with the tab.
         browsers = self.query_one(f"#{tab}").query(Browser)
         (browsers.first().query_one(DataTable) if browsers else self.query_one("#steps")).focus()
+
+    def action_next_tab(self, step: int) -> None:
+        tabs = [pane.id for pane in self.query(TabPane)]
+        current = tabs.index(self.query_one(TabbedContent).active)
+        self.action_show_tab(tabs[(current + step) % len(tabs)])
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        # The command palette has a text field, which needs the arrow keys itself.
+        return not (action == "next_tab" and len(self.screen_stack) > 1)
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         if self.running and event.pane.query(Browser):
