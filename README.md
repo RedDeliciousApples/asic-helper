@@ -16,7 +16,8 @@ uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary
 ```
 
 In the TUI, `r` runs the flow and `s` stops it. Select a step with the arrow keys and press enter to see
-its log, also while it's running. `1`, `2` and `3` switch between messages, the log, and results.
+its log, also while it's running. `1` to `4` switch between messages, the log, results and
+warnings.
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
@@ -36,6 +37,20 @@ To try a setting without editing the config: `--set FP_CORE_UTIL=50`.
 Before it starts, a run shows how long it should take. That's the sum of its steps' times in the
 latest run in `runs/` that did all of them, so it also works with `--from` and `--to`. It doesn't
 account for changes to the RTL or config since then, and there's no estimate for a design's first run.
+
+## Warnings, explained
+
+```sh
+uv run asic-helper explain examples/dma_fifo/runs/<tag>  # every warning in a run
+uv run asic-helper explain DRT-0349                      # one code
+uv run asic-helper explain                               # the codes it knows
+```
+
+This shows each warning as the tool gave it, what it means, whether it matters, and what to do about
+it. The TUI has the same in its Warnings tab (`4`). For some it also looks at the run: whether floating
+nets are only power and ground, and which lint warnings are about your own RTL.
+
+## Exit code
 
 The exit code is LibreLane's. By default LibreLane only fails on timing violations in the typical
 corner, so a run can exit with 0 and still have violations. The summary shows them for all corners.
@@ -59,6 +74,7 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 - `plan.py` checks what the user asked to run.
 - `runner.py` starts LibreLane and yields events.
 - `results.py` reads metrics and errors from a run directory.
+- `findings.py` finds a run's warnings, and `explanations.py` says what they mean.
 - `estimate.py` predicts how long a run will take.
 - `cli.py` is the command line, and `tui.py` is the full-screen interface.
 

@@ -13,6 +13,23 @@ run=$DESIGN/runs/$2
 lint=$run/01-verilator-lint cts=$run/02-openroad-cts lvs=$run/10-checker-lvs-1
 mkdir -p $lint $cts $lvs
 
+echo '{"VDD_PIN": "VPWR", "GND_PIN": "VGND"}' > $run/resolved.json
+cat > $run/warning.log <<END
+[RSZ-0020] found 2 floating nets.
+[XYZ-0001] something [new]
+Setup violations found in the following corners:
+* ss
+END
+cat > $run/flow.log <<END
+Running 'OpenROAD.CTS' at 'somewhere/runs/$2/02-openroad-cts'…
+[RSZ-0020] found 2 floating nets.
+[XYZ-0001] something [new]
+[XYZ-0001] something [new]
+Running 'Checker.LVS-1' at 'somewhere/runs/$2/10-checker-lvs-1'…
+Setup violations found in the following corners:
+* ss
+END
+
 echo "[12:52:05] INFO     Starting…                                      sequential.py:339"
 echo "──────────────── Verilator Lint ────────────────"
 echo "[12:52:05] VERBOSE  Running 'Verilator.Lint' at '$lint'…             step.py:1141"
@@ -27,6 +44,7 @@ echo "           INFO     Skipping step 'Other'…                         seque
 
 echo "[12:52:06] VERBOSE  Running 'OpenROAD.CTS' at '$cts'…                step.py:1141"
 echo "cts says hello" > $cts/openroad-cts.log
+printf '[WARNING RSZ-0020] found 2 floating nets.\n VGND\n VPWR\ndone\n' >> $cts/openroad-cts.log
 if [ $FAKE_MODE = hang ]; then
   sh -c 'trap "" INT; echo $$ > "$DESIGN/pid"; mv "$DESIGN/pid" "$DESIGN/child_pid"; while :; do sleep 0.1; done'
 fi

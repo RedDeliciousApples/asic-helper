@@ -30,7 +30,7 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
         return "\n".join(widget.lines)
 
     def steps(self, app):
-        table = app.query_one(DataTable)
+        table = app.query_one("#steps", DataTable)
         return [tuple(str(cell) for cell in table.get_row_at(i)) for i in range(table.row_count)]
 
     async def test_successful_run(self):
@@ -60,10 +60,29 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             self.assertFalse(app.running)
             self.assertEqual(len(self.steps(app)), 3)
 
+    async def test_warnings_are_explained(self):
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("r")
+            await self.wait_for(pilot, lambda: app.flow and not app.running)
+            await pilot.press("4")
+            await pilot.pause()
+            # The most serious one is first.
+            self.assertIn("* ss", self.text(app, "#explanation"))
+            self.assertIn("longer clock period", self.text(app, "#explanation"))
+            await pilot.press("down")
+            await pilot.pause()
+            self.assertIn("something [new]", self.text(app, "#explanation"))
+            self.assertIn("no explanation for this one yet", self.text(app, "#explanation"))
+            await pilot.press("down")
+            await pilot.pause()
+            self.assertIn("VGND and VPWR", self.text(app, "#explanation"))
+
     async def test_everything_fits_on_the_screen(self):
         app = self.app()
         async with app.run_test(size=(100, 30)) as pilot:
-            for key, selector in [("1", "#messages"), ("2", "#log"), ("3", "#results")]:
+            tabs = {"1": "#messages", "2": "#log", "3": "#results", "4": "#explanation"}
+            for key, selector in tabs.items():
                 await pilot.press(key)
                 await pilot.pause()
                 region = app.query_one(selector).region

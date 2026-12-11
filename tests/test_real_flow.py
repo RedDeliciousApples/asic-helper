@@ -1,5 +1,6 @@
 """Runs the real flow on the counter example, to notice when LibreLane changes its output."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from asic_helper import results
 from asic_helper.estimate import estimate
+from asic_helper.explanations import EXPLANATIONS
+from asic_helper.findings import find_warnings
 from asic_helper.runner import Flow, StepFinished, StepStarted
 
 COUNTER = Path(__file__).parent.parent / "examples" / "counter"
@@ -37,4 +40,13 @@ class RealFlowTest(unittest.TestCase):
                              {name: 0 for name, _ in results.CHECKS})
             self.assertTrue(results.find_gds(flow.run_dir))
             self.assertEqual(results.error_summary(flow.run_dir), "")
+
+            # Its warnings are all explained, and the settings we recommend exist.
+            findings = find_warnings(flow.run_dir)
+            self.assertIn("RSZ-0020", [f.code for f in findings])
+            self.assertEqual([f.text for f in findings if not f.explanation], [])
+            config = json.loads((flow.run_dir / "resolved.json").read_text())
+            settings = {s for e in EXPLANATIONS.values() for s in e.settings}
+            self.assertEqual(settings - config.keys(), set())
+
             self.assertIsNotNone(estimate(flow.run_dir.parent, None, None))

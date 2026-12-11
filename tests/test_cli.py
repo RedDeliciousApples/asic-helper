@@ -84,6 +84,18 @@ class CliTest(FakeDesign, unittest.TestCase):
         log = (self.design / "asic-helper-logs" / "t.log").read_text()
         self.assertIn("librelane is not on PATH", log)
 
+    def test_explain(self):
+        _, out = self.run_design()
+        self.assertRegex(out, r"needs fixing +SETUP +x1 ")
+        code, out = self.run_cli("explain", self.design / "runs" / "t")
+        self.assertEqual(code, 0)
+        self.assertIn("[RSZ-0020] found 2 floating nets.", out)
+        self.assertIn("WHAT IT MEANS", out)
+        self.assertIn("CUTCLASS", self.run_cli("explain", "drt-0349")[1])
+        self.assertIn("EST-0026", self.run_cli("explain")[1])
+        for bad in ["XYZ-9999", self.design]:
+            self.assertEqual(self.run_cli("explain", bad)[0], 1)
+
     def test_report(self):
         self.run_design()
         code, out = self.run_cli("report", self.design / "runs" / "t")

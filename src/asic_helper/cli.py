@@ -1,4 +1,5 @@
 import argparse
+import shutil
 import signal
 import sys
 import time
@@ -6,6 +7,8 @@ from pathlib import Path
 
 from . import results
 from .estimate import duration
+from .explanations import EXPLANATIONS
+from .findings import describe, explain, find_warnings
 from .plan import PlanError, Request
 from .runner import LibreLaneNotFound, MessageFilter, StepFinished, StepStarted
 
@@ -34,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("tui", parents=[flow_args], help="run the flow from a full-screen interface")
     report = commands.add_parser("report", help="summarize an existing run")
     report.add_argument("run_dir", type=Path)
+    explain_parser = commands.add_parser("explain", help="explain warnings")
+    explain_parser.add_argument("what", nargs="?", metavar="RUN_DIR or CODE",
+                                help="a run, or a code like RSZ-0020 (default: list the known codes)")
 
     args = parser.parse_args(argv)
     if args.command == "report":
@@ -41,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
             return fail(f"no finished steps in {args.run_dir}")
         print(f"\n{results.summary(args.run_dir)}")
         return 0
+
+    if args.command == "explain":
+        return print_explanations(args.what)
 
     request = Request(
         args.config, args.tag, args.from_step, args.to_step, args.set, args.overwrite
@@ -104,7 +113,35 @@ def run_flow(request: Request, verbose: bool) -> int:
         if flow.returncode != 0 and (errors := results.error_summary(flow.run_dir)):
             print(f"\n{errors}")
         print(f"\n{results.summary(flow.run_dir)}")
+        if findings := find_warnings(flow.run_dir):
+            print("\nWarnings, most serious first:\n")
+            for finding in findings:
+                code = finding.code or "-"
+                print(f"  {finding.verdict:18}{code:14}x{finding.count_text:7}{finding.title}")
+            print(f"\nTo learn what they mean: asic-helper explain {flow.run_dir}")
     return flow.returncode or 0
+
+
+def print_explanations(what: str | None) -> int:
+    width = min(shutil.get_terminal_size().columns, 100)
+    if what is None:
+        for code, explanation in EXPLANATIONS.items():
+            print(f"{code:14}{explanation.title}")
+    elif Path(what).is_dir():
+        run_dir = Path(what)
+        if not (run_dir / "flow.log").is_file():
+            return fail(f"{run_dir} is not a run directory")
+        findings = find_warnings(run_dir)
+        for finding in findings:
+            print(f"{'=' * width}\n{finding.code or 'No code'}: {finding.title}\n")
+            print(f"{describe(finding, width)}\n")
+        if not findings:
+            print("This run has no warnings.")
+    elif explanation := EXPLANATIONS.get(what.upper().replace(" ", "-")):
+        print(f"{explanation.title}\n\n{explain(explanation, width)}")
+    else:
+        return fail(f"{what} is not a run directory, or a code there's an explanation for")
+    return 0
 
 
 def clear_line() -> None:

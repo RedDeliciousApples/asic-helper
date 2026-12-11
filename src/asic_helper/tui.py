@@ -5,13 +5,15 @@ import traceback
 from pathlib import Path
 
 from rich.text import Text
-from textual import work
+from textual import on, work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Header, Log, RichLog, Static, TabbedContent, TabPane
 
 from . import results
 from .estimate import Estimate, duration
+from .explanations import CHECK, FIX
+from .findings import Finding, describe, find_warnings
 from .plan import PlanError, Request
 from .runner import (
     LOG_DIR,
@@ -25,6 +27,7 @@ from .runner import (
 )
 
 LEVEL_STYLES = {"WARNING": "yellow", "ERROR": "bold red", "CRITICAL": "bold red"}
+VERDICT_STYLES = {FIX: "bold red", CHECK: "yellow"}
 MAX_LOG_BYTES = 500_000  # of a step's log when it's opened; detailed routing's can be huge
 
 
@@ -57,7 +60,9 @@ class AsicHelper(App[None]):
     #status { height: auto; padding: 0 1; background: $panel; }
     #steps { width: 49; border-right: solid $panel; }
     TabbedContent { width: 1fr; }
-    #results { padding: 1; width: 1fr; }
+    #results, #explanation { padding: 1; width: 1fr; }
+    #warnings { height: 1fr; }
+    #explanation-scroll { height: 2fr; border-top: solid $panel; }
     """
     BINDINGS = [
         ("r", "run_flow", "Run"),
@@ -65,6 +70,7 @@ class AsicHelper(App[None]):
         ("1", "show_tab('messages-tab')", "Messages"),
         ("2", "show_tab('log-tab')", "Step log"),
         ("3", "show_tab('results-tab')", "Results"),
+        ("4", "show_tab('warnings-tab')", "Warnings"),
         ("q", "quit", "Quit"),
     ]
 
@@ -81,6 +87,7 @@ class AsicHelper(App[None]):
         self._step_dirs: list[Path] = []  # by row
         self._filter = MessageFilter()
         self._tail: LogTail | None = None
+        self._findings: list[Finding] = []  # by row
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -94,6 +101,10 @@ class AsicHelper(App[None]):
                     yield Log(id="log")
                 with TabPane("Results", id="results-tab"), VerticalScroll():
                     yield Static("No results yet.", id="results", markup=False)
+                with TabPane("Warnings", id="warnings-tab"), Vertical():
+                    yield DataTable(id="warnings", cursor_type="row")
+                    with VerticalScroll(id="explanation-scroll"):
+                        yield Static("No warnings yet.", id="explanation", markup=False)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -102,6 +113,7 @@ class AsicHelper(App[None]):
         table.add_column("Step", width=32, key="step")
         table.add_column("Time", width=8, key="time")
         table.focus()
+        self.query_one("#warnings", DataTable).add_columns("Verdict", "Code", "Times", "Meaning")
         self.set_status("Press r to run the flow.")
         self.set_interval(0.5, self.refresh_live)
         # The flow is in its own process group, so it would outlive a closed terminal.
@@ -132,6 +144,7 @@ class AsicHelper(App[None]):
         self.query_one("#messages", RichLog).clear()
         self.query_one("#log", Log).clear()
         self.query_one("#results", Static).update("No results yet.")
+        self.show_findings([])
         self.refresh_live()
         if self._expected:
             flow.log(
@@ -186,6 +199,7 @@ class AsicHelper(App[None]):
             errors = results.error_summary(flow.run_dir) if flow.returncode != 0 else ""
             summary = results.summary(flow.run_dir)
             self.query_one("#results", Static).update(f"{errors}\n\n{summary}".lstrip("\n"))
+            self.show_findings(find_warnings(flow.run_dir))
             if not self._stop_requested:
                 self.action_show_tab("results-tab")
 
@@ -252,17 +266,48 @@ class AsicHelper(App[None]):
         if self._step_dirs and not (self._step_dirs[-1] / "state_out.json").exists():
             self.set_step_time(text, style)
 
-    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+    def show_findings(self, findings: list[Finding]) -> None:
+        if findings == self._findings:
+            return  # keep the cursor where it is
+        self._findings = findings
+        table = self.query_one("#warnings", DataTable)
+        table.clear()
+        for finding in findings:
+            table.add_row(
+                Text(finding.verdict, style=VERDICT_STYLES.get(finding.verdict, "")),
+                finding.code or "-",
+                Text(finding.count_text, justify="right"),
+                Text(finding.title),
+            )
+        if not findings:
+            self.query_one("#explanation", Static).update("No warnings yet.")
+
+    @on(DataTable.RowHighlighted, "#warnings")
+    def show_explanation(self, event: DataTable.RowHighlighted) -> None:
+        if 0 <= event.cursor_row < len(self._findings):
+            finding = self._findings[event.cursor_row]
+            self.query_one("#explanation", Static).update(describe(finding))
+            self.query_one("#explanation-scroll").scroll_home(animate=False)
+
+    @on(DataTable.RowHighlighted, "#steps")
+    def show_step_log(self, event: DataTable.RowHighlighted) -> None:
         if 0 <= event.cursor_row < len(self._step_dirs):
             self.query_one("#log", Log).clear()
             self._tail = LogTail(self._step_dirs[event.cursor_row])
             self.refresh_log()
 
-    def on_data_table_row_selected(self) -> None:
+    @on(DataTable.RowSelected, "#steps")
+    def open_step_log(self) -> None:
         self.action_show_tab("log-tab")
 
     def action_show_tab(self, tab: str) -> None:
         self.query_one(TabbedContent).active = tab
+        # So the arrow keys work on the list that goes with the tab.
+        self.query_one("#warnings" if tab == "warnings-tab" else "#steps").focus()
+
+    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
+        if event.pane.id == "warnings-tab" and self.running and self.flow:
+            self.show_findings(find_warnings(self.flow.run_dir))
 
 
 def run_tui(request: Request) -> int:
