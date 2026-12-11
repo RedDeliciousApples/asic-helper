@@ -3,7 +3,9 @@ name = "asic-helper"
 version = "0.1.0"
 description = "Terminal front end for the LibreLane RTL-to-GDSII flow"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "textual>=8.2.8",
+]
 
 [project.scripts]
 asic-helper = "asic_helper.cli:main"

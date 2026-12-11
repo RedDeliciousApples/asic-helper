@@ -2,7 +2,7 @@
 
 A terminal front end for the [LibreLane](https://github.com/librelane/librelane) RTL-to-GDSII flow.
 The goal is an interactive TUI for floorplanning, power distribution, CTS, and fixing DRC and antenna
-violations. For now it's a CLI that runs the flow, shows its progress, and summarizes the results.
+violations. For now it runs the flow, shows its progress, and summarizes the results.
 
 ## Usage
 
@@ -10,9 +10,14 @@ Needs Python 3.10+, [uv](https://docs.astral.sh/uv/), and LibreLane 3. If `libre
 it's started with `nix-shell` from `~/librelane`, or from `$LIBRELANE_ROOT` if that's set.
 
 ```sh
-uv run asic-helper run examples/dma_fifo                  # RTL to GDSII, about 2 minutes
+uv run asic-helper tui examples/dma_fifo                  # full-screen interface
+uv run asic-helper run examples/dma_fifo                  # the same flow, as plain output
 uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary again
 ```
+
+In the TUI, `r` runs the flow and `s` stops it. Select a step with the arrow keys and press enter to see
+its log, also while it's running. `1`, `2` and `3` switch between messages, the log, and results.
+`tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
 Results go to `runs/<tag>/` next to the config.
@@ -49,9 +54,15 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 
 ## Code
 
-- `runner.py` starts LibreLane and yields events. It doesn't print, so the TUI can use it too.
+- `plan.py` checks what the user asked to run.
+- `runner.py` starts LibreLane and yields events.
 - `results.py` reads metrics and errors from a run directory.
 - `estimate.py` predicts how long a run will take.
-- `cli.py` is the command line.
+- `cli.py` is the command line, and `tui.py` is the full-screen interface.
 
-Tests: `uv run python -m unittest discover tests`
+## Tests
+
+```sh
+uv run python -m unittest discover tests              # seconds, uses a fake LibreLane
+REAL_FLOW=1 uv run python -m unittest discover tests  # also runs the counter through the real flow
+```
