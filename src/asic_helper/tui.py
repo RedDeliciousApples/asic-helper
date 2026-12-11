@@ -13,7 +13,7 @@ from textual.widgets import DataTable, Footer, Header, Log, RichLog, Static, Tab
 from . import results
 from .estimate import Estimate, duration
 from .explanations import CHECK, FIX
-from .findings import Finding, describe, find_warnings
+from .findings import describe, find_warnings
 from .plan import PlanError, Request
 from .runner import (
     LOG_DIR,
@@ -25,6 +25,7 @@ from .runner import (
     StepStarted,
     log_line,
 )
+from .violations import find_violations
 
 LEVEL_STYLES = {"WARNING": "yellow", "ERROR": "bold red", "CRITICAL": "bold red"}
 VERDICT_STYLES = {FIX: "bold red", CHECK: "yellow"}
@@ -54,15 +55,59 @@ class LogTail:
         return "".join(chunks)
 
 
+class Browser(Vertical):
+    """A list, with the details of the selected item below it."""
+
+    DEFAULT_CSS = """
+    Browser DataTable { height: 1fr; }
+    Browser .summary { padding: 0 1; }
+    Browser VerticalScroll { height: 2fr; border-top: solid $panel; }
+    Browser .details { padding: 1; width: 1fr; }
+    """
+    MAX_ROWS = 1000
+
+    def __init__(self, columns: list[str], id: str):
+        super().__init__(id=id)
+        self._columns = columns
+        self._details: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        yield Static("Nothing yet.", classes="summary", markup=False)
+        yield DataTable(cursor_type="row")
+        with VerticalScroll():
+            yield Static(classes="details", markup=False)
+
+    def on_mount(self) -> None:
+        self.query_one(DataTable).add_columns(*self._columns)
+
+    def show(self, summary: str, rows: list[tuple[Text | str, ...]], details: list[str]) -> None:
+        if len(rows) > self.MAX_ROWS:
+            summary += f"\nOnly the first {self.MAX_ROWS} are shown."
+        self.query_one(".summary", Static).update(summary)
+        if details == self._details:
+            return  # keep the cursor where it is
+        self._details = details
+        table = self.query_one(DataTable)
+        table.clear()
+        self.query_one(".details", Static).update("")
+        for row in rows[: self.MAX_ROWS]:
+            table.add_row(*(Text(cell) if isinstance(cell, str) else cell for cell in row))
+
+    @on(DataTable.RowHighlighted)
+    def show_details(self, event: DataTable.RowHighlighted) -> None:
+        event.stop()
+        if 0 <= event.cursor_row < len(self._details):
+            self.query_one(".details", Static).update(self._details[event.cursor_row])
+            self.query_one(VerticalScroll).scroll_home(animate=False)
+
+
 class AsicHelper(App[None]):
     TITLE = "asic-helper"
     CSS = """
     #status { height: auto; padding: 0 1; background: $panel; }
     #steps { width: 49; border-right: solid $panel; }
     TabbedContent { width: 1fr; }
-    #results, #explanation { padding: 1; width: 1fr; }
-    #warnings { height: 1fr; }
-    #explanation-scroll { height: 2fr; border-top: solid $panel; }
+    #results { padding: 1; width: 1fr; }
     """
     BINDINGS = [
         ("r", "run_flow", "Run"),
@@ -71,6 +116,7 @@ class AsicHelper(App[None]):
         ("2", "show_tab('log-tab')", "Step log"),
         ("3", "show_tab('results-tab')", "Results"),
         ("4", "show_tab('warnings-tab')", "Warnings"),
+        ("5", "show_tab('violations-tab')", "Violations"),
         ("q", "quit", "Quit"),
     ]
 
@@ -87,7 +133,6 @@ class AsicHelper(App[None]):
         self._step_dirs: list[Path] = []  # by row
         self._filter = MessageFilter()
         self._tail: LogTail | None = None
-        self._findings: list[Finding] = []  # by row
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -101,10 +146,10 @@ class AsicHelper(App[None]):
                     yield Log(id="log")
                 with TabPane("Results", id="results-tab"), VerticalScroll():
                     yield Static("No results yet.", id="results", markup=False)
-                with TabPane("Warnings", id="warnings-tab"), Vertical():
-                    yield DataTable(id="warnings", cursor_type="row")
-                    with VerticalScroll(id="explanation-scroll"):
-                        yield Static("No warnings yet.", id="explanation", markup=False)
+                with TabPane("Warnings", id="warnings-tab"):
+                    yield Browser(["Verdict", "Code", "Times", "Meaning"], id="warnings")
+                with TabPane("Violations", id="violations-tab"):
+                    yield Browser(["Layer", "At (um)", "What"], id="violations")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -113,7 +158,6 @@ class AsicHelper(App[None]):
         table.add_column("Step", width=32, key="step")
         table.add_column("Time", width=8, key="time")
         table.focus()
-        self.query_one("#warnings", DataTable).add_columns("Verdict", "Code", "Times", "Meaning")
         self.set_status("Press r to run the flow.")
         self.set_interval(0.5, self.refresh_live)
         # The flow is in its own process group, so it would outlive a closed terminal.
@@ -144,7 +188,8 @@ class AsicHelper(App[None]):
         self.query_one("#messages", RichLog).clear()
         self.query_one("#log", Log).clear()
         self.query_one("#results", Static).update("No results yet.")
-        self.show_findings([])
+        for browser in self.query(Browser):
+            browser.show("Nothing yet.", [], [])
         self.refresh_live()
         if self._expected:
             flow.log(
@@ -199,7 +244,7 @@ class AsicHelper(App[None]):
             errors = results.error_summary(flow.run_dir) if flow.returncode != 0 else ""
             summary = results.summary(flow.run_dir)
             self.query_one("#results", Static).update(f"{errors}\n\n{summary}".lstrip("\n"))
-            self.show_findings(find_warnings(flow.run_dir))
+            self.refresh_browsers()
             if not self._stop_requested:
                 self.action_show_tab("results-tab")
 
@@ -266,28 +311,29 @@ class AsicHelper(App[None]):
         if self._step_dirs and not (self._step_dirs[-1] / "state_out.json").exists():
             self.set_step_time(text, style)
 
-    def show_findings(self, findings: list[Finding]) -> None:
-        if findings == self._findings:
-            return  # keep the cursor where it is
-        self._findings = findings
-        table = self.query_one("#warnings", DataTable)
-        table.clear()
-        for finding in findings:
-            table.add_row(
-                Text(finding.verdict, style=VERDICT_STYLES.get(finding.verdict, "")),
-                finding.code or "-",
-                Text(finding.count_text, justify="right"),
-                Text(finding.title),
-            )
-        if not findings:
-            self.query_one("#explanation", Static).update("No warnings yet.")
-
-    @on(DataTable.RowHighlighted, "#warnings")
-    def show_explanation(self, event: DataTable.RowHighlighted) -> None:
-        if 0 <= event.cursor_row < len(self._findings):
-            finding = self._findings[event.cursor_row]
-            self.query_one("#explanation", Static).update(describe(finding))
-            self.query_one("#explanation-scroll").scroll_home(animate=False)
+    def refresh_browsers(self) -> None:
+        if not self.flow:
+            return
+        findings = find_warnings(self.flow.run_dir)
+        self.query_one("#warnings", Browser).show(
+            "The most serious ones are first." if findings else "No warnings.",
+            [
+                (
+                    Text(f.verdict, style=VERDICT_STYLES.get(f.verdict, "")),
+                    f.code or "-",
+                    Text(f.count_text, justify="right"),
+                    f.title,
+                )
+                for f in findings
+            ],
+            [describe(f) for f in findings],
+        )
+        violations = find_violations(self.flow.run_dir)
+        self.query_one("#violations", Browser).show(
+            violations.summary(),
+            [(v.layer, v.location, v.title) for v in violations.all],
+            [violations.describe(v) for v in violations.all],
+        )
 
     @on(DataTable.RowHighlighted, "#steps")
     def show_step_log(self, event: DataTable.RowHighlighted) -> None:
@@ -303,11 +349,12 @@ class AsicHelper(App[None]):
     def action_show_tab(self, tab: str) -> None:
         self.query_one(TabbedContent).active = tab
         # So the arrow keys work on the list that goes with the tab.
-        self.query_one("#warnings" if tab == "warnings-tab" else "#steps").focus()
+        browsers = self.query_one(f"#{tab}").query(Browser)
+        (browsers.first().query_one(DataTable) if browsers else self.query_one("#steps")).focus()
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
-        if event.pane.id == "warnings-tab" and self.running and self.flow:
-            self.show_findings(find_warnings(self.flow.run_dir))
+        if self.running and event.pane.query(Browser):
+            self.refresh_browsers()
 
 
 def run_tui(request: Request) -> int:

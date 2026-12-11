@@ -38,6 +38,14 @@ def load_metrics(run_dir: Path) -> dict:
     return json.loads(latest.read_text()).get("metrics", {})
 
 
+def load_config(run_dir: Path) -> dict:
+    """The run's configuration, with defaults filled in. Empty if there isn't one."""
+    try:
+        return json.loads((run_dir / "resolved.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def failing_corners(metrics: dict, metric: str) -> list[str]:
     """The timing corners a violation count is nonzero in. Empty if it isn't a timing check."""
     prefix = f"{metric}__corner:"

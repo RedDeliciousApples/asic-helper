@@ -8,6 +8,7 @@ from textual.widgets import DataTable, RichLog, Static, TabbedContent
 from asic_helper.plan import Request
 from asic_helper.tui import AsicHelper
 from fake import FakeDesign
+from test_violations import write_violations
 
 
 class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
@@ -68,20 +69,38 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             await pilot.press("4")
             await pilot.pause()
             # The most serious one is first.
-            self.assertIn("* ss", self.text(app, "#explanation"))
-            self.assertIn("longer clock period", self.text(app, "#explanation"))
+            self.assertIn("* ss", self.text(app, "#warnings .details"))
+            self.assertIn("longer clock period", self.text(app, "#warnings .details"))
             await pilot.press("down")
             await pilot.pause()
-            self.assertIn("something [new]", self.text(app, "#explanation"))
-            self.assertIn("no explanation for this one yet", self.text(app, "#explanation"))
+            self.assertIn("something [new]", self.text(app, "#warnings .details"))
+            self.assertIn("no explanation for this one yet", self.text(app, "#warnings .details"))
             await pilot.press("down")
             await pilot.pause()
-            self.assertIn("VGND and VPWR", self.text(app, "#explanation"))
+            self.assertIn("VGND and VPWR", self.text(app, "#warnings .details"))
+
+    async def test_violations_can_be_browsed(self):
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("5")
+            self.assertIn("Nothing yet", self.text(app, "#violations .summary"))
+            await pilot.press("r")
+            await self.wait_for(pilot, lambda: app.flow and not app.running)
+            # The fake flow has no routing, so add it, and look again.
+            write_violations(self.design / "runs" / "t")
+            app.refresh_browsers()
+            await pilot.press("5")
+            await pilot.pause()
+            self.assertIn("DRC violations: 2", self.text(app, "#violations .summary"))
+            self.assertIn("Nets: a, b[3]", self.text(app, "#violations .details"))
+            await pilot.press("down", "down")
+            await pilot.pause()
+            self.assertIn("Net n1 on met1", self.text(app, "#violations .details"))
 
     async def test_everything_fits_on_the_screen(self):
         app = self.app()
         async with app.run_test(size=(100, 30)) as pilot:
-            tabs = {"1": "#messages", "2": "#log", "3": "#results", "4": "#explanation"}
+            tabs = {"1": "#messages", "2": "#log", "3": "#results", "4": "#warnings", "5": "#violations"}
             for key, selector in tabs.items():
                 await pilot.press(key)
                 await pilot.pause()

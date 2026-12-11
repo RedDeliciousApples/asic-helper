@@ -1,6 +1,5 @@
 """Finds the warnings and errors of a run, and what's known about them."""
 
-import json
 import re
 import textwrap
 from collections import Counter
@@ -8,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .explanations import CHECK, EXPLANATIONS, FIX, HARMLESS, Explanation
+from .results import load_config
 
 _CODE = re.compile(r"^\[([A-Z]+-\d+)\] ")
 _STEP = re.compile(r"^Running '([\w.-]+)' at '(.+)'")
@@ -17,6 +17,9 @@ _LINT = re.compile(r"^%Warning-(\w+): ([^:]+):")
 # Messages from LibreLane itself don't have a code, so they get one here.
 _UNCODED = [
     (re.compile(r"^\d+ Lint warnings found"), "LINT"),
+    (re.compile(r"^\d+ Routing DRC errors found"), "ROUTING-DRC"),
+    (re.compile(r"^\d+ (Magic|KLayout) DRC errors found"), "DRC"),
+    (re.compile(r"^\d+ LVS errors found"), "LVS"),
     (re.compile(r"^Setup violations found"), "SETUP"),
     (re.compile(r"^Hold violations found"), "HOLD"),
     (re.compile(r"^Max Slew violations found", re.I), "MAX-SLEW"),
@@ -115,7 +118,7 @@ def describe(finding: Finding, width: int = 0) -> str:
         parts.append(explain(finding.explanation))
     else:
         parts.append(f"There's no explanation for this one yet. The log is in\n{finding.step_dir}")
-    return _wrap("\n\n".join(parts), width)
+    return wrap("\n\n".join(parts), width)
 
 
 def explain(explanation: Explanation, width: int = 0) -> str:
@@ -125,10 +128,10 @@ def explain(explanation: Explanation, width: int = 0) -> str:
     ]
     if explanation.settings:
         parts.append("SETTINGS\n" + "\n".join(explanation.settings))
-    return _wrap("\n\n".join(parts), width)
+    return wrap("\n\n".join(parts), width)
 
 
-def _wrap(text: str, width: int) -> str:
+def wrap(text: str, width: int) -> str:
     if not width:
         return text
     return "\n".join(
@@ -177,10 +180,7 @@ def _look_up_floating_nets(finding: Finding, run_dir: Path) -> None:
                 listing = False
     if not nets:
         return
-    try:
-        config = json.loads((run_dir / "resolved.json").read_text())
-    except (OSError, ValueError):
-        config = {}
+    config = load_config(run_dir)
     supplies = {config.get("VDD_PIN"), config.get("GND_PIN")}
     supplies.update(config.get("VDD_NETS") or [], config.get("GND_NETS") or [])
     signals = [net for net in nets if net not in supplies]

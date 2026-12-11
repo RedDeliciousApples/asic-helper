@@ -198,6 +198,32 @@ EXPLANATIONS = {
             "GRT_DESIGN_REPAIR_MAX_CAP_PCT",
         ),
     ),
+    "ROUTING-DRC": Explanation(
+        "The router left violations",
+        FIX,
+        "The detailed router draws the actual wires, and then removes shorts and spacing violations in "
+        "several passes. These are what's left.",
+        "Look at the places in the Violations tab, or with: asic-helper violations RUN_DIR. Fix these "
+        "before the ones from Magic, KLayout and LVS, because they often cause those.",
+        ("DRT_OPT_ITERS", "FP_CORE_UTIL", "PL_TARGET_DENSITY_PCT"),
+    ),
+    "DRC": Explanation(
+        "The layout breaks manufacturing rules",
+        FIX,
+        "Design rules say what the factory can make reliably, such as how close wires may be. Magic and "
+        "KLayout both check the finished layout. They count differently, so the numbers don't match: "
+        "one problem can give dozens of Magic errors.",
+        "Look at the places in the Violations tab, or with: asic-helper violations RUN_DIR. If the "
+        "router also left violations, fix those first.",
+    ),
+    "LVS": Explanation(
+        "The layout doesn't match the netlist",
+        FIX,
+        "LVS is layout versus schematic. It works out from the layout which cells are connected, and "
+        "compares that with the netlist. A short makes two nets into one, so it shows up here too.",
+        "If there are shorts in the Violations tab, fix those first. Otherwise, look in the report "
+        "of the Netgen.LVS step for nets and pins that only one side has.",
+    ),
     "WIRE-LENGTH": Explanation(
         "No limit set for long wires",
         HARMLESS,
@@ -260,3 +286,94 @@ EXPLANATIONS = {
         "explicit, as in 8'(value).",
     ),
 }
+
+_MORE_ROOM = (
+    "Give the router more passes, or more room: a lower utilization makes the chip larger, and a lower "
+    "density spreads out the cells. With a fixed DIE_AREA, make that larger instead. If the places are "
+    "close together, see what's there. Many pins next to each other can be enough."
+)
+_ROUTER_SETTINGS = ("DRT_OPT_ITERS", "FP_CORE_UTIL", "PL_TARGET_DENSITY_PCT", "DIE_AREA")
+
+# Violations in the layout, the most serious first.
+DRC_KINDS = {
+    "short": Explanation(
+        "Short",
+        FIX,
+        "Wires of different nets touch, so they become one net and the circuit doesn't work. It's "
+        "usually because the router didn't find enough room for both. The spacing violations around "
+        "it, and some of the LVS errors, come from the same problem.",
+        _MORE_ROOM,
+        _ROUTER_SETTINGS,
+    ),
+    "spacing": Explanation(
+        "Too close together",
+        FIX,
+        "Two shapes on the same layer are closer than the factory can reliably keep apart, so they "
+        "might touch on the real chip. They can also be two parts of the same net.",
+        _MORE_ROOM,
+        _ROUTER_SETTINGS,
+    ),
+    "width": Explanation(
+        "Too narrow",
+        FIX,
+        "A shape is narrower than the factory can reliably make, so it might be broken on the real "
+        "chip. Where wires overlap slightly, the bit that sticks out can be too narrow as well.",
+        "If the router left violations in the same place, fix those. Otherwise, see what the shape "
+        "belongs to: the power grid has its own widths in the config, and a macro has to be fixed "
+        "itself.",
+        ("DRT_OPT_ITERS", "PDN_VWIDTH", "PDN_HWIDTH"),
+    ),
+    "enclosure": Explanation(
+        "Not enough metal around a via or contact",
+        FIX,
+        "The metal has to extend past a via on all sides, so the connection survives if the layers are "
+        "slightly misaligned. Here it doesn't extend far enough.",
+        "If the router left violations in the same place, fix those. Otherwise, see whether the via "
+        "belongs to a signal, the power grid or a macro.",
+        ("DRT_OPT_ITERS",),
+    ),
+    "area": Explanation(
+        "Area too small",
+        FIX,
+        "A piece of metal, or a hole in it, is so small that it may not come out right. It's often a "
+        "short bit of wire between two vias.",
+        "If the router left violations in the same place, fix those. The router normally makes such "
+        "pieces larger by itself, if there's room.",
+        _ROUTER_SETTINGS,
+    ),
+    "grid": Explanation(
+        "Off the manufacturing grid",
+        FIX,
+        "The corners of all shapes have to be on a fine grid, 0.005 um on sky130. This one isn't.",
+        "It usually comes from coordinates or sizes in the config, or from a macro. Round them to the "
+        "grid.",
+        ("DIE_AREA", "CORE_AREA", "PDN_VPITCH", "PDN_HPITCH"),
+    ),
+    "other": Explanation(
+        "Other rule",
+        FIX,
+        "There's no explanation for this rule yet. Its description is above.",
+        "Look up the rule in the documentation of the PDK. For sky130, that's the periphery rules at "
+        "skywater-pdk.readthedocs.io.",
+    ),
+}
+
+ANTENNA = Explanation(
+    "Antenna violation",
+    FIX,
+    "While a chip is made, the wires collect charge from the plasma used for etching. The chip is built "
+    "layer by layer, so a long wire can be connected to a transistor gate before the higher layers "
+    "connect it to anything that drains the charge. Then it goes through the gate and can damage it. The "
+    "more metal there is for the size of the gate, the worse it gets, so the rule limits that ratio.",
+    "Let the flow repair it, with a diode next to the gate that drains the charge, or a jumper: a short "
+    "detour to a higher layer that splits the wire. If repair is on and some are left, allow more passes "
+    "or a larger margin, so it also fixes the ones just below the limit. A smaller chip has shorter "
+    "wires.",
+    (
+        "RUN_ANTENNA_REPAIR",
+        "GRT_ANTENNA_REPAIR_ITERS",
+        "GRT_ANTENNA_REPAIR_MARGIN",
+        "DRT_ANTENNA_REPAIR_ITERS",
+        "RUN_HEURISTIC_DIODE_INSERTION",
+    ),
+)

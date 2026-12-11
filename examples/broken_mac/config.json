@@ -1,0 +1,16 @@
+{
+  "DESIGN_NAME": "mac",
+  "VERILOG_FILES": ["dir::../mac/src/mac.sv"],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 20.0,
+  "PNR_SDC_FILE": "dir::../mac/constraints.sdc",
+  "SIGNOFF_SDC_FILE": "dir::../mac/constraints.sdc",
+  "FP_CORE_UTIL": 40,
+  "PL_TARGET_DENSITY_PCT": 50,
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "DESIGN_REPAIR_MAX_SLEW_PCT": 30,
+  "DESIGN_REPAIR_MAX_CAP_PCT": 40,
+  "DRT_OPT_ITERS": 1,
+  "RUN_ANTENNA_REPAIR": false,
+  "DRT_ANTENNA_REPAIR_ITERS": 0
+}

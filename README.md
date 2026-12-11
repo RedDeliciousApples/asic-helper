@@ -16,8 +16,8 @@ uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary
 ```
 
 In the TUI, `r` runs the flow and `s` stops it. Select a step with the arrow keys and press enter to see
-its log, also while it's running. `1` to `4` switch between messages, the log, results and
-warnings.
+its log, also while it's running. `1` to `5` switch between messages, the log, results,
+warnings and violations.
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
@@ -50,6 +50,17 @@ This shows each warning as the tool gave it, what it means, whether it matters, 
 it. The TUI has the same in its Warnings tab (`4`). For some it also looks at the run: whether floating
 nets are only power and ground, and which lint warnings are about your own RTL.
 
+## Violations
+
+```sh
+uv run asic-helper violations examples/broken_mac/runs/<tag>       # where they are
+uv run asic-helper violations examples/broken_mac/runs/<tag> -n 1  # everything about the first one
+```
+
+The router, Magic and KLayout all check the layout, and report one problem in many small pieces. This
+merges what's close together on a layer into one place, with its location, the nets and what each tool
+says. Antenna violations are listed by pin. The TUI has the same in its Violations tab (`5`).
+
 ## Exit code
 
 The exit code is LibreLane's. By default LibreLane only fails on timing violations in the typical
@@ -57,7 +68,7 @@ corner, so a run can exit with 0 and still have violations. The summary shows th
 
 ## Examples
 
-All four get through the flow on sky130A at 50 MHz with no violations.
+The first four get through the flow on sky130A at 50 MHz with no violations.
 
 | Design | What it's good for |
 | --- | --- |
@@ -65,6 +76,7 @@ All four get through the flow on sky130A at 50 MHz with no violations.
 | `uart_tx` | Small state machine. |
 | `mac` | Multiply-accumulate with little setup slack (about 0.5 ns). Raise the clock to see violations. |
 | `dma_fifo` | 512 flops of storage, so it has the biggest clock tree. |
+| `broken_mac` | `mac` with a config that makes it fail: shorts, spacing and antenna violations. |
 
 The clock period is in both `config.json` and `constraints.sdc`. The `.sdc` is the one timing is
 checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
@@ -75,6 +87,7 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 - `runner.py` starts LibreLane and yields events.
 - `results.py` reads metrics and errors from a run directory.
 - `findings.py` finds a run's warnings, and `explanations.py` says what they mean.
+- `violations.py` finds DRC and antenna violations.
 - `estimate.py` predicts how long a run will take.
 - `cli.py` is the command line, and `tui.py` is the full-screen interface.
 
@@ -82,5 +95,5 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 
 ```sh
 uv run python -m unittest discover tests              # seconds, uses a fake LibreLane
-REAL_FLOW=1 uv run python -m unittest discover tests  # also runs the counter through the real flow
+REAL_FLOW=1 uv run python -m unittest discover tests  # also runs two examples through the real flow
 ```
