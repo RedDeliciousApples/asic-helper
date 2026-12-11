@@ -12,7 +12,11 @@ import subprocess
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+
+
+LOG_DIR = "asic-helper-logs"
 
 
 class LibreLaneNotFound(Exception):
@@ -55,6 +59,12 @@ _STEP_START = re.compile(r"^Running '([\w.-]+)' at '(.+)'")
 # What LibreLane says between steps, or after the last one. Without this, a step's time would
 # include everything up to the next step that isn't skipped.
 _STEP_OVER = re.compile(r"^(Skipping step|Gating variable for step|Saving views to) ")
+
+
+def log_line(path: Path, text: str) -> None:
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a") as log:
+        log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} asic-helper: {text}\n")
 
 
 class MessageFilter:
@@ -103,6 +113,8 @@ class Flow:
     def __init__(self, config: Path, tag: str, extra_args: list[str] | None = None):
         self.config = config.resolve()
         self.run_dir = self.config.parent / "runs" / tag
+        # Not in runs/: `librelane --last-run` takes the newest thing in there for the last run.
+        self.log_path = self.config.parent / LOG_DIR / f"{tag}.log"
         self.returncode: int | None = None
         self._process: subprocess.Popen[str] | None = None
         self._stopping = False
@@ -114,9 +126,19 @@ class Flow:
             str(self.config),
         ]  # fmt: skip
 
+    def log(self, text: str) -> None:
+        """Note something in our own log, between LibreLane's output."""
+        log_line(self.log_path, text)
+
     def run(self) -> Iterator[Event]:
+        self.log(f"Starting {shlex.join(['librelane', *self._args])}")
+        try:
+            command = librelane_command(self._args)
+        except LibreLaneNotFound as e:
+            self.log(str(e))
+            raise
         self._process = subprocess.Popen(
-            librelane_command(self._args),
+            command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -132,9 +154,10 @@ class Flow:
             self.stop()
 
         step, started, level = None, 0.0, ""
-        with self._process.stdout as output:
+        with self._process.stdout as output, self.log_path.open("a", buffering=1) as log:
             for line in output:
                 line = line.rstrip()
+                log.write(f"{line}\n")
                 if not line or _RULE.match(line):
                     continue
                 if match := _LOG_LINE.match(line):
@@ -154,6 +177,7 @@ class Flow:
                 yield Message(level, text)
 
         self.returncode = self._process.wait()
+        self.log(f"LibreLane exited with code {self.returncode}")
         if step:
             yield StepFinished(step, time.monotonic() - started)
 
@@ -162,6 +186,7 @@ class Flow:
         self._stopping = True
         if self._process is None or self.returncode is not None:
             return
+        self.log("Stopping LibreLane")
         for sig in (signal.SIGINT, signal.SIGKILL):
             try:
                 os.killpg(self._process.pid, sig)

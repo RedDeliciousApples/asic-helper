@@ -67,6 +67,8 @@ def run_flow(request: Request, verbose: bool) -> int:
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, signal.default_int_handler)
 
+    if expected:
+        flow.log(f"Estimate {duration(expected.seconds)}, based on run {expected.based_on}")
     began = time.monotonic()
     steps = 0
     messages = MessageFilter()
@@ -97,7 +99,7 @@ def run_flow(request: Request, verbose: bool) -> int:
     if expected and flow.returncode == 0:
         took += f" (estimate was {duration(expected.seconds)})"
     outcome = "finished" if flow.returncode == 0 else f"FAILED (exit code {flow.returncode})"
-    print(f"\nLibreLane {outcome} after {steps} steps, {took}")
+    print(f"\nLibreLane {outcome} after {steps} steps, {took}\nLog: {flow.log_path}")
     if steps:
         if flow.returncode != 0 and (errors := results.error_summary(flow.run_dir)):
             print(f"\n{errors}")

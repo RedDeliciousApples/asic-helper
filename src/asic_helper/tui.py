@@ -1,6 +1,7 @@
 import asyncio
 import signal
 import time
+import traceback
 from pathlib import Path
 
 from rich.text import Text
@@ -12,7 +13,16 @@ from textual.widgets import DataTable, Footer, Header, Log, RichLog, Static, Tab
 from . import results
 from .estimate import Estimate, duration
 from .plan import PlanError, Request
-from .runner import Event, Flow, LibreLaneNotFound, MessageFilter, StepFinished, StepStarted
+from .runner import (
+    LOG_DIR,
+    Event,
+    Flow,
+    LibreLaneNotFound,
+    MessageFilter,
+    StepFinished,
+    StepStarted,
+    log_line,
+)
 
 LEVEL_STYLES = {"WARNING": "yellow", "ERROR": "bold red", "CRITICAL": "bold red"}
 MAX_LOG_BYTES = 500_000  # of a step's log when it's opened; detailed routing's can be huge
@@ -123,6 +133,10 @@ class AsicHelper(App[None]):
         self.query_one("#log", Log).clear()
         self.query_one("#results", Static).update("No results yet.")
         self.refresh_live()
+        if self._expected:
+            flow.log(
+                f"Estimate {duration(self._expected.seconds)}, based on run {self._expected.based_on}"
+            )
         self.follow_flow(flow)
 
     @work(thread=True)
@@ -197,6 +211,14 @@ class AsicHelper(App[None]):
         while self.running:
             await asyncio.sleep(0.05)
         self.exit()
+
+    def _handle_exception(self, error: Exception) -> None:
+        """Textual calls this for a crash. It prints the traceback, but doesn't save it."""
+        config = self.request.config
+        design = config if config.is_dir() else config.parent
+        path = self.flow.log_path if self.flow else design / LOG_DIR / "tui.log"
+        log_line(path, "The TUI crashed\n" + "".join(traceback.format_exception(error)))
+        super()._handle_exception(error)
 
     # Display
 

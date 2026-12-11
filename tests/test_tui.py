@@ -89,6 +89,15 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             self.assertIn("FAILED", self.text(app, "#status"))
             self.assertNotIn("failed", [took for _, took in self.steps(app)])
 
+    async def test_crash_is_logged(self):
+        app = self.app()
+        with self.assertRaises(ZeroDivisionError):
+            async with app.run_test() as pilot:
+                app.call_later(lambda: 1 / 0)
+                await pilot.pause()
+        log = (self.design / "asic-helper-logs" / "tui.log").read_text()
+        self.assertIn("ZeroDivisionError", log)
+
     async def start_hanging_run(self, app, pilot):
         os.environ["FAKE_MODE"] = "hang"
         await pilot.press("r")
@@ -104,6 +113,7 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             await pilot.press("s")
             await self.wait_for(pilot, lambda: not app.running)
             self.assertEqual(self.steps(app)[-1], ("OpenROAD.CTS", "stopped"))
+            self.assertIn("Stopping LibreLane", app.flow.log_path.read_text())
             self.assertFalse(self.child_is_running())
 
     async def test_quit_while_running_asks_first_and_stops_the_flow(self):

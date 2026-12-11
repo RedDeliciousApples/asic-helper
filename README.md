@@ -20,7 +20,9 @@ its log, also while it's running. `1`, `2` and `3` switch between messages, the 
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
-Results go to `runs/<tag>/` next to the config.
+Results go to `runs/<tag>/` next to the config, including LibreLane's and the tools' logs. Everything
+LibreLane printed, and what asic-helper did, is in `asic-helper-logs/<tag>.log`. That's also where to
+look if LibreLane didn't start or the TUI crashed.
 
 To stop partway, look around, and continue:
 

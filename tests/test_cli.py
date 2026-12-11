@@ -69,6 +69,21 @@ class CliTest(FakeDesign, unittest.TestCase):
                 self.assertIn(message, out)
         self.assertFalse((self.design / "args").exists())
 
+    def test_log_has_everything_and_survives_overwrite(self):
+        self.run_design("--to", "OpenROAD.CTS")
+        self.run_design("--overwrite")
+        log = (self.design / "asic-helper-logs" / "t.log").read_text()
+        self.assertIn("--run-tag t --to OpenROAD.CTS", log)
+        self.assertEqual(log.count("noisy tool warning"), 2)  # not just what's shown
+        self.assertEqual(log.count("exited with code 0"), 2)
+
+    def test_log_when_librelane_is_missing(self):
+        with unittest.mock.patch("shutil.which", return_value=None):
+            code, _ = self.run_design()
+        self.assertEqual(code, 1)
+        log = (self.design / "asic-helper-logs" / "t.log").read_text()
+        self.assertIn("librelane is not on PATH", log)
+
     def test_report(self):
         self.run_design()
         code, out = self.run_cli("report", self.design / "runs" / "t")
