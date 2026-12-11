@@ -20,7 +20,8 @@ In the TUI, `r` runs the whole flow and `s` stops it. Select a step with the arr
 its log, also while it's running. The left and right arrow keys, or `1` to `6`, switch
 between messages, the log, results, warnings, violations and stages.
 To copy text, select it with the mouse and press Ctrl+C, or press `y` to copy
-everything in the tab. To select the way your terminal does, hold Shift.
+everything in the tab. On Linux, this needs `wl-clipboard` (Wayland) or `xclip` (X11), unless the
+terminal supports copying by apps. To select the way your terminal does, hold Shift.
 `tui` takes the same options as `run`.
 
 A design is a directory with a LibreLane `config.json`, which points to the RTL and the `.sdc`.
@@ -117,6 +118,9 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 ## Tests
 
 ```sh
-uv run python -m unittest discover tests              # seconds, uses a fake LibreLane
-REAL_FLOW=1 uv run python -m unittest discover tests  # also the real flow, about 4 minutes
+uv run python tests/run.py       # fast, about a second: everything but the TUI
+uv run python tests/run.py all   # also the TUI, about half a minute
+uv run python tests/run.py real  # also the actual LibreLane, about 4 minutes
 ```
+
+The first two use a fake LibreLane. Use `real` after updating LibreLane, or changing how it's run.

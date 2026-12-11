@@ -5,7 +5,7 @@ from pathlib import Path
 
 from asic_helper.history import attempts, current_steps
 from asic_helper.layout import draw, read_layout
-from asic_helper.plan import PlanError, Request
+from asic_helper.plan import PlanError, Request, clean_value, format_value
 from asic_helper.session import Session
 from asic_helper.stages import STAGES
 from fake import FakeDesign
@@ -85,6 +85,19 @@ class SessionTest(FakeDesign, unittest.TestCase):
         # An empty value goes back to the config file.
         self.run_stages(FLOORPLAN, FLOORPLAN, {"FP_CORE_UTIL": ""}, again)
         self.assertEqual(again.overrides, {"GRT_ADJUSTMENT": "0.2"})
+
+    def test_lists(self):
+        self.run_stages(SYNTHESIS, SYNTHESIS)
+        for text in ["0 0 750 750", "[0, 0, 750,750]", "0, 0, 750, 750", "[0 0 750 750]"]:
+            with self.subTest(text):
+                flow = self.run_stages(FLOORPLAN, FLOORPLAN, {"DIE_AREA": text})
+                self.assertEqual(flow.returncode, 0)
+        self.assertEqual(format_value([0, 0, 750.5, 750]), "0 0 750.5 750")
+        self.assertEqual(format_value(True), "true")
+        self.assertEqual(clean_value('["a b", "c"]'), "a b, c")
+        self.assertEqual(clean_value("[0, 0, 750, 750]"), "0 0 750 750")
+        for same in ["DELAY 1", "", "1.5", "data[3]", "[[1, 2], [3, 4]]"]:
+            self.assertEqual(clean_value(same), same)
 
     def test_refused_settings_are_dropped(self):
         self.run_stages(SYNTHESIS, SYNTHESIS)

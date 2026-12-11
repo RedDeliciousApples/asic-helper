@@ -4,15 +4,23 @@ import time
 import unittest
 import unittest.mock
 
-from textual.widgets import DataTable, RichLog, Static, TabbedContent
+from textual.widgets import DataTable, Static, TabbedContent
 
 from asic_helper.plan import Request
-from asic_helper.tui import AsicHelper
+from asic_helper.runner import Flow
+from asic_helper.tui import AsicHelper, MessageList
 from fake import FakeDesign
 from test_violations import write_violations
 
 
 class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        # Don't wait 3 seconds for the tool that ignores interrupts.
+        patch = unittest.mock.patch.object(Flow.stop, "__defaults__", (0.2,))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def app(self):
         return AsicHelper(Request(self.design, tag="t"))
 
@@ -27,8 +35,8 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
         widget = app.query_one(selector)
         if isinstance(widget, Static):
             return str(widget.content)
-        if isinstance(widget, RichLog):
-            return "\n".join(line.text for line in widget.lines)
+        if isinstance(widget, MessageList):
+            return "\n".join(line.plain for line in widget.lines)
         return "\n".join(widget.lines)
 
     def steps(self, app):
@@ -219,8 +227,21 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             await self.ended(app, pilot)
             self.assertEqual(app.query_one(TabbedContent).active, "messages-tab")
             self.assertIn("invalid", self.text(app, "#messages"))
+            self.assertIn("didn't accept that: Value provided is invalid", self.text(app, "#status"))
             self.assertEqual(app.session.overrides, {"PDN_VPITCH": "123"})
             self.assertEqual(len(self.steps(app)), 23)
+
+            # Up and down go through the fields.
+            await pilot.press("6", "e")
+            await pilot.pause()
+            await pilot.press("down", "down")
+            self.assertEqual(app.focused.name, "PDN_VWIDTH")
+            await pilot.press("up")
+            self.assertEqual(app.focused.name, "PDN_HPITCH")
+            await pilot.press("up", "up")
+            self.assertEqual(app.focused.id, "cancel")
+            await pilot.press("escape")
+            await pilot.pause()
 
             # Cancelling does nothing.
             calls = (self.design / "calls").read_text()
@@ -266,6 +287,22 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             await pilot.press("ctrl+c")
             await self.wait_for(pilot, lambda: self.clipboard().startswith("Setup violations"))
             self.assertEqual(self.clipboard().count("\n"), 0)
+
+            # The same for messages. A click alone doesn't select or copy anything.
+            await pilot.press("1")
+            await pilot.pause()
+            await pilot.mouse_down("#messages", offset=(0, 1))
+            await pilot.hover("#messages", offset=(5, 1))
+            await pilot.mouse_up("#messages", offset=(5, 1))
+            await pilot.press("ctrl+c")
+            await self.wait_for(pilot, lambda: self.clipboard() == "Setup ")
+            with unittest.mock.patch.object(app, "notify") as notify:
+                await pilot.click("#messages", offset=(3, 1))
+                await pilot.pause()
+                app.copy_to_clipboard("")
+                await pilot.pause(0.1)
+                notify.assert_not_called()
+            self.assertEqual(self.clipboard(), "Setup ")
 
             # Without a program for it, ask the terminal.
             with unittest.mock.patch("asic_helper.clipboard.copy_command", return_value=None):

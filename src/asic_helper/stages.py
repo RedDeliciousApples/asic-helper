@@ -81,7 +81,7 @@ STAGES = (
             Setting("FP_SIZING", "relative: from the utilization. absolute: from DIE_AREA"),
             Setting("FP_CORE_UTIL", "% of the core to fill with cells, if relative"),
             Setting("FP_ASPECT_RATIO", "Height / width of the core, if relative"),
-            Setting("DIE_AREA", "[left, bottom, right, top] in um, if absolute"),
+            Setting("DIE_AREA", "left bottom right top, in um, if absolute. Change CORE_AREA too"),
             Setting("CORE_AREA", "The same for the area with cells, if absolute"),
         ),
         (

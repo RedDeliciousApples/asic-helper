@@ -7,7 +7,7 @@ from pathlib import Path
 from .estimate import Estimate, duration, estimate
 from .history import Attempt, StepDir, attempts, current_steps
 from .layout import draw, read_cell_sizes, read_layout
-from .plan import PlanError, Request
+from .plan import PlanError, Request, clean_value, format_value
 from .results import load_config
 from .runner import Flow
 from .stages import POSITIONS, STAGES, Stage, slug
@@ -24,7 +24,8 @@ class Session:
         self.request = replace(request, tag=tag)
         self.config = request.config_file
         self.run_dir = self.config.resolve().parent / "runs" / tag
-        self.overrides = dict(item.split("=", 1) for item in request.overrides if "=" in item)
+        items = [item.split("=", 1) for item in request.overrides if "=" in item]
+        self.overrides = {name: clean_value(value) for name, value in items}
         # What was changed when this run was last open. The command line comes first.
         if not fresh:
             try:
@@ -58,7 +59,7 @@ class Session:
         self._previous_overrides = dict(self.overrides)
         for name, value in (changes or {}).items():
             if value:
-                self.overrides[name] = value
+                self.overrides[name] = clean_value(value)
             else:
                 self.overrides.pop(name, None)
 
@@ -178,13 +179,6 @@ class Session:
                 elif violation.position:
                     marks.append(violation.position)
         return draw(layout, sizes, clock=stage.name == "Clock tree", marks=marks)
-
-
-def format_value(value: object) -> str:
-    """As LibreLane wants it on the command line."""
-    if value is None:
-        return ""
-    return value if isinstance(value, str) else json.dumps(value)
 
 
 def _figure(attempt: Attempt, metric: str, fmt: str) -> str:

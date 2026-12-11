@@ -21,7 +21,6 @@ from textual.widgets import (
     Input,
     Label,
     Log,
-    RichLog,
     Static,
     TabbedContent,
     TabPane,
@@ -140,6 +139,28 @@ class Browser(Vertical):
             self.query_one(VerticalScroll).scroll_home(animate=False)
 
 
+class MessageList(VerticalScroll):
+    """A RichLog would do, but its text can't be selected."""
+
+    DEFAULT_CSS = "MessageList Static { width: 1fr; height: auto; }"
+
+    def __init__(self, id: str):
+        super().__init__(id=id)
+        self.lines: list[Text] = []
+
+    def compose(self) -> ComposeResult:
+        yield Static(markup=False)
+
+    def write(self, line: Text) -> None:
+        self.lines.append(line)
+        self.query_one(Static).update(Text("\n").join(self.lines))
+        self.scroll_end(animate=False)
+
+    def clear(self) -> None:
+        self.lines = []
+        self.query_one(Static).update("")
+
+
 class SettingsForm(ModalScreen[dict[str, str] | None]):
     """Returns the settings that were changed, or None if it was cancelled."""
 
@@ -154,7 +175,12 @@ class SettingsForm(ModalScreen[dict[str, str] | None]):
     #form Horizontal { height: auto; margin-top: 1; }
     #form Button { margin-right: 2; }
     """
-    BINDINGS = [("escape", "cancel", "Cancel")]
+    BINDINGS = [
+        ("escape", "cancel", "Cancel"),
+        # With priority, because the box around the fields uses them to scroll.
+        Binding("up", "app.focus_previous", "Previous", priority=True),
+        Binding("down", "app.focus_next", "Next", priority=True),
+    ]
     AUTO_FOCUS = "Input, #run"
 
     def __init__(self, stage: Stage, values: dict[str, str], note: str):
@@ -162,13 +188,16 @@ class SettingsForm(ModalScreen[dict[str, str] | None]):
         self._stage, self._values, self._note = stage, values, note
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="form"):
+        with VerticalScroll(id="form", can_focus=False):
             yield Label(f"{self._stage.name}: settings\n{self._note}\n", markup=False)
             for setting in self._stage.settings:
                 yield Label(setting.name)
                 yield Input(self._values[setting.name], name=setting.name, select_on_focus=False)
                 yield Label(setting.hint, classes="hint", markup=False)
-            yield Label("Empty a field to go back to your config file. Enter: run. Escape: cancel.")
+            yield Label(
+                "Up and down: move. Enter: run. Escape: cancel.\n"
+                "Empty a field to go back to your config file."
+            )
             with Horizontal():
                 yield Button("Run this stage", variant="primary", id="run")
                 yield Button("Cancel", id="cancel")
@@ -232,7 +261,7 @@ class AsicHelper(App[None]):
         self._current_step = ""
         self._step_dirs: list[Path] = []  # by row
         self._filter = MessageFilter()
-        self._messages: list[str] = []
+        self._errors: list[str] = []
         self._tail: LogTail | None = None
 
     def compose(self) -> ComposeResult:
@@ -242,7 +271,7 @@ class AsicHelper(App[None]):
             yield DataTable(id="steps", cursor_type="row")
             with TabbedContent():
                 with TabPane("Messages", id="messages-tab"):
-                    yield RichLog(id="messages", wrap=True)
+                    yield MessageList(id="messages")
                 with TabPane("Step log", id="log-tab"):
                     yield Log(id="log")
                 with TabPane("Results", id="results-tab"), VerticalScroll():
@@ -364,8 +393,8 @@ class AsicHelper(App[None]):
         self._steps_started = 0
         self._filter = MessageFilter()
         self.load_steps(before=STAGES[stages[0]].first if stages else None)
-        self.query_one("#messages", RichLog).clear()
-        self._messages = []
+        self.query_one(MessageList).clear()
+        self._errors = []
         if not stages or stages[0] == 0:
             self.query_one("#results", Static).update("No results yet.")
             for browser in self.query(Browser):
@@ -417,8 +446,9 @@ class AsicHelper(App[None]):
             self.set_step_time(f"{event.seconds:.1f}s")
         elif important:
             text = Text(event.text, style=LEVEL_STYLES.get(event.level, ""))
-            self.query_one("#messages", RichLog).write(text)
-            self._messages.append(event.text)
+            self.query_one(MessageList).write(text)
+            if event.level in ("ERROR", "CRITICAL"):
+                self._errors.append(event.text)
 
     def flow_ended(self, flow: Flow, error: str) -> None:
         assert self.session
@@ -457,7 +487,12 @@ class AsicHelper(App[None]):
                 self.show_results()
             self.action_show_tab("messages-tab")
             if dropped:
-                self.notify("LibreLane didn't accept that, so the settings are back as they were.")
+                # The first and last messages only say that there were errors.
+                reasons = [e for e in self._errors if "is invalid" in e] or self._errors[:1]
+                self.set_status(
+                    f"LibreLane didn't accept that: {'; '.join(reasons)}\n"
+                    "The settings are back as they were, and nothing was done. e: try again"
+                )
 
     def what_next(self) -> str:
         assert self.session
@@ -617,12 +652,14 @@ class AsicHelper(App[None]):
             browsers.first().query_one(DataTable).focus()
 
     def on_text_selected(self, event: events.TextSelected) -> None:
-        self.notify("Press Ctrl+C to copy the selected text.", timeout=3)
+        # This comes after every click, also if it didn't select anything.
+        if (self.screen.get_selected_text() or "").strip():
+            self.notify("Press Ctrl+C to copy the selected text.", timeout=3)
 
     def action_copy_tab(self) -> None:
         tab = self.query_one(TabbedContent).active
         if tab == "messages-tab":
-            text = "\n".join(self._messages)
+            text = "\n".join(line.plain for line in self.query_one(MessageList).lines)
         elif tab == "log-tab":
             text = "\n".join(self.query_one("#log", Log).lines)
         elif tab == "results-tab":
@@ -636,6 +673,8 @@ class AsicHelper(App[None]):
 
     def copy_to_clipboard(self, text: str) -> None:
         """Textual also calls this, for Ctrl+C. It only asks the terminal, and not all of them listen."""
+        if not text.strip():
+            return  # don't lose what's on the clipboard
         self._clipboard = text
         self.copy_in_background(text)
 
@@ -647,7 +686,10 @@ class AsicHelper(App[None]):
             self.call_from_thread(self.notify, f"Copied {what}.", timeout=3)
         else:
             self.call_from_thread(super().copy_to_clipboard, text)
-            self.call_from_thread(self.notify, f"Asked the terminal to copy {what}.", timeout=3)
+            hint = f"Asked the terminal to copy {what}."
+            if program := clipboard.missing_program():
+                hint += f" If you can't paste it, install {program}."
+            self.call_from_thread(self.notify, hint, timeout=6)
 
     def action_next_tab(self, step: int) -> None:
         tabs = [pane.id for pane in self.query(TabPane)]

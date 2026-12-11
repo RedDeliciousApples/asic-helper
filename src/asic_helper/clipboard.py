@@ -17,6 +17,15 @@ def copy_command() -> list[str] | None:
     return None
 
 
+def missing_program() -> str:
+    """What to install, if there's a desktop but nothing to copy with."""
+    if copy_command():
+        return ""
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return "wl-clipboard"
+    return "xclip" if os.environ.get("DISPLAY") else ""
+
+
 def copy(text: str) -> bool:
     """Returns whether it worked."""
     command = copy_command()

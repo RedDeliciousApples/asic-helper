@@ -68,6 +68,18 @@ class RealFlowTest(unittest.TestCase):
                 metrics = session.done(stage).metrics
                 self.assertEqual([m for _, m, _ in stage.figures if m not in metrics], [])
 
+            # LibreLane takes every setting the way the form shows it, and it stays the same.
+            before = results.load_config(session.run_dir)
+            shown = {}
+            for stage in STAGES:
+                shown.update({k: v for k, v in session.values(stage).items() if v})
+            run(1, 1, shown)
+            after = results.load_config(session.run_dir)
+            self.assertEqual({k: after[k] for k in shown}, {k: before[k] for k in shown})
+            run(1, 1, {"DIE_AREA": "[0, 0, 120, 110]", "CORE_AREA": "[10, 10, 110, 100]"})
+            layout = read_layout(session.done(STAGES[1]).file("*.def"))
+            self.assertEqual(layout.die, (0, 0, 120, 110))
+
     def test_violations(self):
         with tempfile.TemporaryDirectory() as tmp:
             flow = self.flow(tmp, "broken_mac")

@@ -1,5 +1,7 @@
 """Checks what the user asked to run, before anything starts."""
 
+import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +12,27 @@ from .runner import Flow
 
 class PlanError(Exception):
     pass
+
+
+def format_value(value: object) -> str:
+    """As LibreLane wants it after -c. Lists are without brackets there: 0 0 100 100."""
+    if value is None:
+        return ""
+    if isinstance(value, list) and not any(isinstance(item, (list, dict)) for item in value):
+        items = [format_value(item) for item in value]
+        return (", " if any(" " in item for item in items) else " ").join(items)
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def clean_value(text: str) -> str:
+    """Someone may well write a list as in the config file: [0, 0, 100, 100]."""
+    text = text.strip()
+    if text[:1] + text[-1:] not in ("[]", "()") or any(c in text[1:-1] for c in "[](){}"):
+        return text
+    items = [item.strip().strip("\"'") for item in re.split(r"[,\s]\s*", text[1:-1].strip())]
+    if '"' in text:  # strings can have spaces
+        items = [item.strip().strip("\"'") for item in text[1:-1].split(",")]
+    return format_value([item for item in items if item])
 
 
 @dataclass
@@ -53,7 +76,8 @@ class Request:
         if self.overwrite:
             args += ["--overwrite"]
         for override in self.overrides:
-            args += ["-c", override]
+            name, equals, value = override.partition("=")
+            args += ["-c", f"{name}{equals}{clean_value(value)}"]
 
         tag = self.tag or datetime.now().strftime("RUN_%Y-%m-%d_%H-%M-%S")
         flow = Flow(config, tag, args)

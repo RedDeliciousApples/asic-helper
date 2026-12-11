@@ -22,7 +22,7 @@ def main():
     run_dir = design / "runs" / values("--run-tag")[0]
     config = {s.name: 1 for stage in STAGES for s in stage.settings}
     config.update(item.split("=", 1) for item in values("-c"))
-    if "bad" in config.values():
+    if "bad" in config.values() or any(str(v).startswith("[") for v in config.values()):
         print("[12:00:00] ERROR    Value provided is invalid: 'bad'      __main__.py:150")
         return 1
     if "--overwrite" in args:
