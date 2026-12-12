@@ -16,6 +16,7 @@ from .timing import explain_before_repair, worst_path
 from .violations import Spot, find_violations
 
 MAX_ATTEMPTS = 4  # to compare
+MAX_RUNS = 3  # to show what changed until the end
 SETTINGS_FILE = "asic-helper.json"
 
 
@@ -124,8 +125,8 @@ class Session:
         if history:
             parts.append(self._compare(stage, history[-MAX_ATTEMPTS:]))
             parts.append(f"WHAT TO LOOK AT\n{stage.look_at}")
-            if stage.name == "Clock tree" and (comparison := self._compare_with_end(history[-1])):
-                parts.append(f"HOW MUCH IT CAN STILL CHANGE\n{comparison}")
+            if stage.name == "Clock tree" and (comparison := self._earlier_changes()):
+                parts.append(f"HOW MUCH IT CHANGED IN FINISHED RUNS\n{comparison}")
             if stage.name in ("Synthesis", "Placement"):
                 timed = [p for step in history[-1].steps if (p := worst_path(step.path))]
                 if timed:
@@ -164,30 +165,32 @@ class Session:
             for label, values in rows
         )
 
-    def _compare_with_end(self, attempt: Attempt) -> str:
-        """What the slacks became in the last run of this design that was finished."""
+    def _earlier_changes(self) -> str:
+        """What happened to the slacks between the clock tree and the end, in the latest runs.
+
+        This isn't a prediction. The paths that are worst now may not be the worst at the end, because
+        some lose much more than others when the real wires are there.
+        """
         clock, finish = next(s for s in STAGES if s.name == "Clock tree"), STAGES[-1]
         ended = []
         for run_dir in self.run_dir.parent.glob("*/"):
             pair = [a for s in (clock, finish) for a in attempts(run_dir, s) if a.current and a.complete]
             if len(pair) == 2:
                 ended.append((pair[1].steps[-1].path.stat().st_mtime, run_dir.name, *pair))
-        if not ended:
-            return ""
-        _, name, before, after = max(ended, key=lambda item: item[0])
         lines = []
-        for label, metric, end_metric in [
-            ("Setup", "timing__setup__ws", "timing__setup__ws"),
-            ("Hold", "asic_helper:hold_slack", "timing__hold__ws"),
-        ]:
-            start, end, now = figure(before, metric), figure(after, end_metric), figure(attempt, metric)
-            if start is None or end is None or now is None:
-                continue
-            line = f"{label}: from {start:.2f} ns after this stage to {end:.2f} ns at the end."
-            if attempt.steps[-1].path != before.steps[-1].path:
-                line += f" The same change now would give {now + end - start:.2f} ns."
-            lines.append(line)
-        return "\n".join([f"In run {name}:", *lines]) if lines else ""
+        for _, name, before, after in sorted(ended, key=lambda e: e[0], reverse=True)[:MAX_RUNS]:
+            for label, metric, end_metric in [
+                ("setup", "timing__setup__ws", "timing__setup__ws"),
+                ("hold", "asic_helper:hold_slack", "timing__hold__ws"),
+            ]:
+                start, end = figure(before, metric), figure(after, end_metric)
+                if start is not None and end is not None:
+                    lines.append(f"{name}, {label}: {start:.2f} ns here, {end:.2f} ns at the end")
+        if not lines:
+            return ""
+        return "\n".join(
+            [*lines, "It can be different this time. Other paths can become the worst with the real wires."]
+        )
 
     def _draw(self, stage: Stage, attempt: Attempt) -> str:
         file = attempt.file("*.def")

@@ -59,16 +59,16 @@ class FiguresTest(unittest.TestCase):
         for metric in ("asic_helper:hold_slack", "asic_helper:hold_buffers", "asic_helper:corner", "x"):
             self.assertIsNone(figure(attempt, metric))
 
-    def test_comparison_with_the_end_of_an_earlier_run(self):
-        self.make_run("new", 1.26, 0.3)
+    def test_changes_in_finished_runs(self):
+        self.make_run("new", 2.6, 0.3)
         session = Session(Request(self.design), "new")
-        self.assertNotIn("HOW MUCH", session.describe(4))
+        self.assertNotIn("FINISHED RUNS", session.describe(4))
         self.make_run("old", 0.09, 0.1, end=(-1.37, -0.07))
         text = session.describe(4)
-        self.assertIn("In run old:\nSetup: from 0.09 ns after this stage to -1.37 ns at the end.", text)
-        self.assertIn("The same change now would give -0.20 ns.", text)
-        self.assertIn("The same change now would give 0.13 ns.", text)
-        self.assertNotIn("would give", Session(Request(self.design), "old").describe(4))
+        self.assertIn("old, setup: 0.09 ns here, -1.37 ns at the end", text)
+        self.assertIn("old, hold: 0.10 ns here, -0.07 ns at the end", text)
+        # No number for this run: it was once predicted to end at 1.14 ns, and ended at -0.71.
+        self.assertNotIn("1.14", text)
 
     def test_last_level_of_the_clock_tree_is_not_drawn(self):
         path = self.design / "a.def"
