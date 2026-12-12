@@ -111,6 +111,7 @@ The first four get through the flow on sky130A at 50 MHz with no violations.
 | `mac` | Multiply-accumulate with little setup slack (about 0.5 ns). Raise the clock to see violations. |
 | `dma_fifo` | 512 flops of storage, so it has the biggest clock tree. |
 | `broken_mac` | `mac` with a config that makes it fail: shorts, spacing and antenna violations. |
+| `practice` | An exercise: too slow for its clock, until you fix the RTL. See its README. |
 
 The clock period is in both `config.json` and `constraints.sdc`. The `.sdc` is the one timing is
 checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.

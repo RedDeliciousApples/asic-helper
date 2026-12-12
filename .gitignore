@@ -3,3 +3,4 @@ asic-helper-logs/
 __pycache__/
 *.egg-info/
 .venv/
+examples/practice/build/
