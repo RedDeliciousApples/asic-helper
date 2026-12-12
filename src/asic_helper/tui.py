@@ -29,7 +29,7 @@ from textual.widgets import (
 from . import clipboard, results
 from .estimate import Estimate, duration
 from .explanations import CHECK, FIX
-from .findings import describe, find_warnings
+from .findings import describe, describe_harmless, find_warnings, split_harmless
 from .paths import Timing, find_timing
 from .plan import PlanError, Request
 from .runner import (
@@ -44,10 +44,12 @@ from .runner import (
 )
 from .session import Session
 from .stages import POSITIONS, STAGES, Stage, slug
+from .text import styled
 from .violations import find_violations
 
 LEVEL_STYLES = {"WARNING": "yellow", "ERROR": "bold red", "CRITICAL": "bold red"}
-STATUS_STYLES = {"done": "green", "running": "bold", "not finished": "yellow", "outdated": "yellow"}
+# Only for what's worth noticing, so not for stages that are done.
+STATUS_STYLES = {"running": "bold", "not finished": "yellow", "outdated": "yellow"}
 VERDICT_STYLES = {FIX: "bold red", CHECK: "yellow"}
 MAX_LOG_BYTES = 500_000  # of a step's log when it's opened; detailed routing's can be huge
 
@@ -100,6 +102,7 @@ class Browser(Vertical):
 
     def on_mount(self) -> None:
         self.query_one(DataTable).add_columns(*self._columns)
+        self.query_one(DataTable).display = self.query_one(VerticalScroll).display = False
 
     @property
     def cursor(self) -> int:
@@ -118,6 +121,7 @@ class Browser(Vertical):
         if len(rows) > self.MAX_ROWS:
             summary += f"\nOnly the first {self.MAX_ROWS} are shown."
         self.query_one(".summary", Static).update(summary)
+        self.query_one(".summary").display = bool(summary)
         if key is None:
             key = details
         if key == self._key:
@@ -126,6 +130,8 @@ class Browser(Vertical):
         table = self.query_one(DataTable)
         table.clear()
         self.query_one(".details", Static).update("")
+        # An empty table only raises the question what's missing.
+        table.display = self.query_one(VerticalScroll).display = bool(rows)
         for row in rows[: self.MAX_ROWS]:
             table.add_row(*(Text(cell) if isinstance(cell, str) else cell for cell in row))
         if cursor:
@@ -136,7 +142,9 @@ class Browser(Vertical):
         event.stop()
         if 0 <= event.cursor_row < len(self._details):
             details = self._details[event.cursor_row]
-            self.query_one(".details", Static).update(details if isinstance(details, str) else details())
+            self.query_one(".details", Static).update(
+                styled(details if isinstance(details, str) else details())
+            )
             self.query_one(VerticalScroll).scroll_home(animate=False)
 
 
@@ -231,7 +239,7 @@ class AsicHelper(App[None]):
     BINDINGS = [
         ("r", "run_flow", "Run all"),
         ("n", "next_stage", "Next stage"),
-        ("e", "edit_stage", "Change & redo"),
+        ("e", "edit_stage", "Change a stage"),
         ("c", "run_rest", "Run the rest"),
         ("s", "stop_flow", "Stop"),
         ("y", "copy_tab", "Copy"),
@@ -259,6 +267,7 @@ class AsicHelper(App[None]):
         self._expected: Estimate | None = None
         self._stages: tuple[int, int] | None = None  # first and last, if not running everything
         self._steps_started = 0
+        self._all_done = False
         self._began = 0.0
         self._current_step = ""
         self._step_dirs: list[Path] = []  # by row
@@ -267,7 +276,7 @@ class AsicHelper(App[None]):
         self._tail: LogTail | None = None
 
     def compose(self) -> ComposeResult:
-        yield Header()
+        yield Header(icon="")
         yield Static(id="status", markup=False)
         with Horizontal():
             yield DataTable(id="steps", cursor_type="row")
@@ -286,7 +295,7 @@ class AsicHelper(App[None]):
                     yield Browser(["Stage", "Status"], id="stages")
                 with TabPane("Timing", id="timing-tab"):
                     yield Browser(["Slack (ns)", "Failing", "Paths from"], id="timing")
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def on_mount(self) -> None:
         self.sub_title = str(self.request.config)
@@ -298,10 +307,10 @@ class AsicHelper(App[None]):
             self.session = Session(self.request, run.name)
             self.load_steps()
             self.show_results()
-            self.set_status(f"Opened {run}. {self.what_next()}")
+            self.set_status(f"{run.name}: {self.what_next()}")
             self.call_after_refresh(self.show_stage)
         else:
-            self.set_status("Press r to run the whole flow, or n to go through it stage by stage.")
+            self.set_status("Press r to run the whole flow, or n to stop after each stage.")
         self.set_interval(0.5, self.refresh_live)
         # The flow is in its own process group, so it would outlive a closed terminal.
         for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -457,6 +466,7 @@ class AsicHelper(App[None]):
     def flow_ended(self, flow: Flow, error: str) -> None:
         assert self.session
         self.running = False
+        self.refresh_bindings()
         self.refresh_log()
         took = duration(time.monotonic() - self._began)
         dropped = self.session.ended(any_steps=self._steps_started > 0)
@@ -495,21 +505,20 @@ class AsicHelper(App[None]):
                 reasons = [e for e in self._errors if "is invalid" in e] or self._errors[:1]
                 self.set_status(
                     f"LibreLane didn't accept that: {'; '.join(reasons)}\n"
-                    "The settings are back as they were, and nothing was done. e: try again"
+                    "The settings are back as they were, and nothing was done."
                 )
 
     def what_next(self) -> str:
+        """Without the keys, as the footer has those."""
         assert self.session
         stage = self.session.next_stage()
-        if stage is None:
-            return "All stages are done. e: change settings and do a stage again"
-        return f"n: {STAGES[stage].name}, e: change settings and redo, c: run the rest"
+        return "All stages are done." if stage is None else f"Next is {STAGES[stage].name}."
 
     def show_results(self, with_errors: bool = False) -> None:
         assert self.session
         errors = results.error_summary(self.session.run_dir) if with_errors else ""
         summary = results.summary(self.session.run_dir)
-        self.query_one("#results", Static).update(f"{errors}\n\n{summary}".lstrip("\n"))
+        self.query_one("#results", Static).update(styled(f"{errors}\n\n{summary}".lstrip("\n")))
         self.refresh_browsers()
 
     def show_stage(self, index: int | None = None) -> None:
@@ -588,6 +597,8 @@ class AsicHelper(App[None]):
         if not self.session:
             return
         session, browser = self.session, self.query_one("#stages", Browser)
+        self._all_done = session.next_stage() is None
+        self.refresh_bindings()
         statuses = [session.status(i) for i in range(len(STAGES))]
         if self.running:
             # Not the next stage: when one is done again, its old result still counts at first.
@@ -599,8 +610,7 @@ class AsicHelper(App[None]):
             cursor = browser.cursor
         changed = ", ".join(f"{name}={value}" for name, value in session.overrides.items())
         browser.show(
-            f"Run {session.run_dir.name}. Enter or e: change the settings of a stage and do it again."
-            + (f"\nNot from your config file: {changed}" if changed else ""),
+            f"Not from your config file: {changed}" if changed else "",
             [
                 (stage.name, Text(status, style=STATUS_STYLES.get(status, "")))
                 for stage, status in zip(STAGES, statuses)
@@ -642,19 +652,25 @@ class AsicHelper(App[None]):
         self.refresh_timing()
         self.refresh_stages()
         run_dir = self.session.run_dir
-        findings = find_warnings(run_dir)
+        attention, harmless = split_harmless(find_warnings(run_dir))
+        rows: list[tuple[Text | str, ...]] = [
+            (
+                Text(f.verdict, style=VERDICT_STYLES.get(f.verdict, "")),
+                f.shown_code,
+                Text(f.count_text, justify="right"),
+                f.title,
+            )
+            for f in attention
+        ]
+        details = [describe(f) for f in attention]
+        if harmless:
+            s = "s" * (len(harmless) != 1)
+            rows.append(("", "", "", f"{len(harmless)} harmless warning{s}"))
+            details.append(describe_harmless(harmless))
         self.query_one("#warnings", Browser).show(
-            "The most serious ones are first." if findings else "No warnings.",
-            [
-                (
-                    Text(f.verdict, style=VERDICT_STYLES.get(f.verdict, "")),
-                    f.code or "-",
-                    Text(f.count_text, justify="right"),
-                    f.title,
-                )
-                for f in findings
-            ],
-            [describe(f) for f in findings],
+            "" if attention else "Nothing here needs attention." if harmless else "No warnings.",
+            rows,
+            details,
         )
         violations = find_violations(run_dir)
         self.query_one("#violations", Browser).show(
@@ -733,11 +749,22 @@ class AsicHelper(App[None]):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         # Not behind the settings form or the command palette, which need these keys themselves.
-        in_front = len(self.screen_stack) == 1
-        return in_front or action not in {
+        ours = {
             "next_tab", "show_tab", "run_flow", "next_stage", "edit_stage", "run_rest", "stop_flow",
             "copy_tab",
         }  # fmt: skip
+        if len(self.screen_stack) > 1:
+            return action not in ours
+        # The footer only shows keys that do something now.
+        if action == "stop_flow":
+            return self.running
+        if action in {"run_flow", "next_stage", "edit_stage", "run_rest"} and self.running:
+            return False
+        if action in {"next_stage", "run_rest"}:
+            return not self._all_done
+        if action == "edit_stage":
+            return self.session is not None
+        return True
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         if self.running and event.pane.query(Browser):

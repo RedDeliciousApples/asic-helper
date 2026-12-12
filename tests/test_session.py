@@ -66,7 +66,7 @@ class SessionTest(FakeDesign, unittest.TestCase):
         old, new = attempts(self.session.run_dir, STAGES[POWER])
         self.assertEqual((old.current, new.current), (False, True))
         text = self.session.describe(POWER)
-        self.assertRegex(text, r"RESULT +try 1 +latest")
+        self.assertRegex(text, r"Result\n +try 1 +latest")
         self.assertRegex(text, r"PDN_VPITCH +1 +50\n")
 
     def test_redo_the_first_stage(self):

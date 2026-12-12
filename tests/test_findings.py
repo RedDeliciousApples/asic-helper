@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from asic_helper.explanations import CHECK, FIX, HARMLESS
-from asic_helper.findings import find_warnings
+from asic_helper.findings import describe, find_warnings
 
 
 class FindingsTest(unittest.TestCase):
@@ -63,7 +63,11 @@ class FindingsTest(unittest.TestCase):
         log = "01-verilator-lint/verilator-lint.log"
         generated = f"%Warning-TIMESCALEMOD: {self.run_dir}/tmp/a.bb.v:3:8: Timescale missing"
         self.write(log, generated)
-        self.assertEqual(find_warnings(self.run_dir)[0].verdict, HARMLESS)
+        [finding] = find_warnings(self.run_dir)
+        self.assertEqual(finding.verdict, HARMLESS)
+        # It once said that it's harmless, and then to check your own files.
+        self.assertIn("None of them are about your files", describe(finding))
+        self.assertNotIn("What to do", describe(finding))
         self.write(log, generated, "%Warning-WIDTHTRUNC: /rtl/top.sv:1:2: Too wide")
         [finding] = find_warnings(self.run_dir)
         self.assertEqual(finding.verdict, CHECK)

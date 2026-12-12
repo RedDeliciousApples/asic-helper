@@ -9,6 +9,7 @@ from pathlib import Path
 from .explanations import CHECK, EXPLANATIONS, FIX, HARMLESS, Explanation
 from .history import current_steps
 from .results import load_config
+from .text import heading
 
 _CODE = re.compile(r"^\[([A-Z]+-\d+)\] ")
 _STEP = re.compile(r"^Running '([\w.-]+)' at '(.+)'")
@@ -45,6 +46,7 @@ class Finding:
     details: list[str] = field(default_factory=list)  # lines that belong to it
     note: str = ""  # what we found out about it in this run
     verdict: str = "not explained yet"
+    settled: bool = False  # the note already says that there's nothing to do
 
     @property
     def explanation(self) -> Explanation | None:
@@ -53,6 +55,11 @@ class Finding:
     @property
     def title(self) -> str:
         return self.explanation.title if self.explanation else self.text
+
+    @property
+    def shown_code(self) -> str:
+        """Only codes that the tools use. LibreLane's own messages don't have one."""
+        return self.code if re.fullmatch(r"[A-Z]+-\d{4}", self.code) else ""
 
     @property
     def count_text(self) -> str:
@@ -116,22 +123,41 @@ def describe(finding: Finding, width: int = 0) -> str:
     where = f"From {', '.join(finding.steps)}, {times}:"
     parts = [f"{where}\n{finding.text}" + "".join(f"\n  * {d}" for d in finding.details)]
     if finding.note:
-        parts.append(f"IN THIS RUN\n{finding.note}")
-    if finding.explanation:
-        parts.append(explain(finding.explanation))
-    else:
+        parts.append(f"{heading('In this run')}\n{finding.note}")
+    if not finding.explanation:
         parts.append(f"There's no explanation for this one yet. The log is in\n{finding.step_dir}")
+    elif finding.settled:
+        # The note says all there is to it, so general advice would only contradict it.
+        parts.append(f"{heading('What it means')}\n{finding.explanation.meaning}")
+    else:
+        parts.append(explain(finding.explanation))
     return wrap("\n\n".join(parts), width)
 
 
 def explain(explanation: Explanation, width: int = 0) -> str:
     parts = [
-        f"WHAT IT MEANS\n{explanation.meaning}",
-        f"WHAT TO DO ({explanation.verdict})\n{explanation.action}",
+        f"{heading('What it means')}\n{explanation.meaning}",
+        f"{heading('What to do')}\n{explanation.action}",
     ]
     if explanation.settings:
-        parts.append("SETTINGS\n" + "\n".join(explanation.settings))
+        parts.append(f"{heading('Settings')}\n" + "\n".join(explanation.settings))
     return wrap("\n\n".join(parts), width)
+
+
+def split_harmless(findings: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    """Those that may need attention, and the rest."""
+    attention = [f for f in findings if f.verdict != HARMLESS]
+    return attention, [f for f in findings if f.verdict == HARMLESS]
+
+
+def describe_harmless(findings: list[Finding]) -> str:
+    texts = [f"{heading(f.title)}\n{_without_headings(describe(f))}" for f in findings]
+    return "\n\n\n".join(texts)
+
+
+def _without_headings(text: str) -> str:
+    """Only the paragraphs, as there are several of these below each other."""
+    return re.sub(r"^## .*\n", "", text, flags=re.M)
 
 
 def wrap(text: str, width: int) -> str:
@@ -195,7 +221,8 @@ def _look_up_floating_nets(finding: Finding, run_dir: Path) -> None:
         finding.note = f"These aren't power or ground nets: {', '.join(signals[:10])}{more}."
     else:
         finding.verdict = HARMLESS
-        finding.note = f"The nets are {' and '.join(nets)}, which are power and ground. Ignore it."
+        finding.note = f"The nets are {' and '.join(nets)}, which are power and ground, so this is fine."
+        finding.settled = True
 
 
 def _count_lint(finding: Finding, run_dir: Path) -> None:
@@ -214,9 +241,11 @@ def _count_lint(finding: Finding, run_dir: Path) -> None:
         for code, count in counts.most_common():
             known = EXPLANATIONS.get(code)
             lines.append(f"{count} {code} {where}" + (f": {known.title}" if known else ""))
+    if not own:
+        lines.append("None of them are about your files, so there's nothing to fix.")
+        finding.verdict = HARMLESS
+        finding.settled = True
     for code in dict.fromkeys([*own, *generated]):
         if known := EXPLANATIONS.get(code):
             lines.append(f"\n{code}: {known.meaning}\n{known.action}")
     finding.note = "\n".join(lines)
-    if not own:
-        finding.verdict = HARMLESS

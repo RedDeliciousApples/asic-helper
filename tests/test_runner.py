@@ -1,4 +1,5 @@
 import os
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -20,6 +21,9 @@ class RunnerTest(FakeDesign, unittest.TestCase):
                 break
         self.assertTrue(self.child_is_running())
         flow.stop(grace=0.2)
+        deadline = time.monotonic() + 5
+        while self.child_is_running() and time.monotonic() < deadline:
+            time.sleep(0.01)  # a killed process can take a moment to disappear
         self.assertFalse(self.child_is_running())
         self.assertNotEqual(flow.returncode, 0)
 

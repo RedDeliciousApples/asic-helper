@@ -8,10 +8,11 @@ from pathlib import Path
 from . import results
 from .estimate import duration
 from .explanations import EXPLANATIONS
-from .findings import describe, explain, find_warnings, wrap
+from .findings import describe, explain, find_warnings, split_harmless, wrap
 from .paths import find_timing
 from .plan import PlanError, Request
 from .runner import LibreLaneNotFound, MessageFilter, StepFinished, StepStarted
+from .text import plain
 from .violations import find_violations
 
 
@@ -57,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "report":
         if not results.load_metrics(args.run_dir):
             return fail(f"no finished steps in {args.run_dir}")
-        print(f"\n{results.summary(args.run_dir)}")
+        show(f"\n{results.summary(args.run_dir)}")
         return 0
 
     if args.command == "explain":
@@ -128,13 +129,15 @@ def run_flow(request: Request, verbose: bool) -> int:
     if steps:
         if flow.returncode != 0 and (errors := results.error_summary(flow.run_dir)):
             print(f"\n{errors}")
-        print(f"\n{results.summary(flow.run_dir)}")
-        if findings := find_warnings(flow.run_dir):
-            print("\nWarnings, most serious first:\n")
-            for finding in findings:
-                code = finding.code or "-"
-                print(f"  {finding.verdict:18}{code:14}x{finding.count_text:7}{finding.title}")
-            print(f"\nTo learn what they mean: asic-helper explain {flow.run_dir}")
+        show(f"\n{results.summary(flow.run_dir)}")
+        attention, harmless = split_harmless(find_warnings(flow.run_dir))
+        if attention:
+            print("\nWarnings that may need attention:\n")
+            for finding in attention:
+                print(f"  {finding.verdict:18}{finding.shown_code:10}{finding.title}")
+        if attention or harmless:
+            print(f"\n{len(harmless)} other warnings are harmless. To learn what they all mean:")
+            print(f"  asic-helper explain {flow.run_dir}")
         if results.load_metrics(flow.run_dir).get("timing__setup_vio__count"):
             print(f"To see which paths are too slow: asic-helper timing {flow.run_dir}")
         if find_violations(flow.run_dir).all:
@@ -153,12 +156,13 @@ def print_explanations(what: str | None) -> int:
             return fail(f"{run_dir} is not a run directory")
         findings = find_warnings(run_dir)
         for finding in findings:
-            print(f"{'=' * width}\n{finding.code or 'No code'}: {finding.title}\n")
-            print(f"{describe(finding, width)}\n")
+            code = f"{finding.shown_code}: " if finding.shown_code else ""
+            print(f"{'─' * width}\n{code}{finding.title} ({finding.verdict})\n")
+            show(f"{describe(finding, width)}\n")
         if not findings:
             print("This run has no warnings.")
     elif explanation := EXPLANATIONS.get(what.upper().replace(" ", "-")):
-        print(f"{explanation.title}\n\n{explain(explanation, width)}")
+        show(f"{explanation.title} ({explanation.verdict})\n\n{explain(explanation, width)}")
     else:
         return fail(f"{what} is not a run directory, or a code there's an explanation for")
     return 0
@@ -173,7 +177,7 @@ def print_violations(run_dir: Path, number: int | None) -> int:
             return fail(f"there is no number {number}, the list has {len(violations.all)}")
         width = min(shutil.get_terminal_size().columns, 100)
         violation = violations.all[number - 1]
-        print(f"{violation.title}\n\n{wrap(violations.describe(violation), width)}")
+        show(f"{violation.title}\n\n{wrap(violations.describe(violation), width)}")
         return 0
     print(violations.summary())
     if violations.all:
@@ -192,7 +196,7 @@ def print_timing(run_dir: Path, number: int | None) -> int:
         if not 1 <= number <= len(timing.groups):
             return fail(f"there is no number {number}, the list has {len(timing.groups)}")
         width = min(shutil.get_terminal_size().columns, 100)
-        print(wrap(timing.describe(timing.groups[number - 1]), width))
+        show(wrap(timing.describe(timing.groups[number - 1]), width))
         return 0
     print(timing.summary())
     if timing.groups:
@@ -201,6 +205,10 @@ def print_timing(run_dir: Path, number: int | None) -> int:
             print(f"{i:4}  {group.slack:6.2f} ns  {group.failing:7}  {group.name}")
         print(f"\nFor more about one: asic-helper timing {run_dir} -n NUMBER")
     return 0
+
+
+def show(text: str) -> None:
+    print(plain(text, color=sys.stdout.isatty()))
 
 
 def clear_line() -> None:

@@ -14,6 +14,7 @@ from pathlib import Path
 from .explanations import ANTENNA, DRC_KINDS, Explanation
 from .history import current_steps
 from .results import load_config
+from .text import heading
 
 NEARBY = 0.5  # um, between reports that belong to the same spot
 
@@ -147,26 +148,33 @@ class Violations:
     def summary(self) -> str:
         if not self.counts:
             return "The layout hasn't been checked yet."
-        checks = ", ".join(f"{check} {count}" for check, count in self.counts.items())
         if not self.all:
-            return f"No violations. ({checks})"
-        pins = len({a.pin for a in self.antennas})
-        nets = len({a.net for a in self.antennas})
-        return (
-            f"Places with DRC violations: {len(self.spots)}. Pins with antenna violations: {pins}, on "
-            f"{nets} nets.\nReports by check: {checks}"
-        )
+            missing = [check for check in ("Magic", "KLayout", "Antennas") if check not in self.counts]
+            later = f" Not checked yet: {', '.join(missing)}." if missing else ""
+            return f"No violations.{later}"
+        parts = []
+        if self.spots:
+            tools = [f"{name} {self.counts[name]}" for name in ("Router", "Magic", "KLayout")
+                     if self.counts.get(name)]  # fmt: skip
+            places = f"{len(self.spots)} place{'s' * (len(self.spots) != 1)}"
+            parts.append(f"DRC violations in {places}. The tools count them in pieces: {', '.join(tools)}.")
+        if self.antennas:
+            pins, nets = len({a.pin for a in self.antennas}), len({a.net for a in self.antennas})
+            parts.append(
+                f"Antenna violations at {pins} pin{'s' * (pins != 1)}, on {nets} net{'s' * (nets != 1)}."
+            )
+        return "\n".join(parts)
 
     def describe(self, violation: Spot | Antenna) -> str:
         explanation = violation.explanation
         note = self.antenna_note if isinstance(violation, Antenna) else self.drc_note
         parts = [violation.evidence()]
         if note:
-            parts.append(f"IN THIS RUN\n{note}")
-        parts.append(f"WHAT IT MEANS\n{explanation.meaning}")
-        parts.append(f"WHAT TO DO\n{explanation.action}")
+            parts.append(f"{heading('In this run')}\n{note}")
+        parts.append(f"{heading('What it means')}\n{explanation.meaning}")
+        parts.append(f"{heading('What to do')}\n{explanation.action}")
         if explanation.settings:
-            parts.append("SETTINGS\n" + "\n".join(explanation.settings))
+            parts.append(f"{heading('Settings')}\n" + "\n".join(explanation.settings))
         return "\n\n".join(parts)
 
 

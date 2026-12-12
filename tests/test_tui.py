@@ -103,7 +103,7 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             self.assertIn("Slack -0.71 ns", self.text(app, "#timing .details"))
             await pilot.press("down")
             await pilot.pause()
-            self.assertIn("without a register", self.text(app, "#timing .details"))
+            self.assertIn("nothing to change", self.text(app, "#timing .details"))
 
     async def test_violations_can_be_browsed(self):
         app = self.app()
@@ -117,7 +117,7 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             app.refresh_browsers()
             await pilot.press("5")
             await pilot.pause()
-            self.assertIn("DRC violations: 2", self.text(app, "#violations .summary"))
+            self.assertIn("DRC violations in 2 places", self.text(app, "#violations .summary"))
             self.assertIn("Nets: a, b[3]", self.text(app, "#violations .details"))
             await pilot.press("down", "down")
             await pilot.pause()
@@ -297,6 +297,27 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             for statuses in seen:
                 self.assertEqual([i for i, s in enumerate(statuses) if s == "running"], [2])
 
+    async def test_footer_only_has_keys_that_do_something(self):
+        def keys():
+            return {b.binding.key for b in app.screen.active_bindings.values() if b.binding.show}
+
+        self.use_staged_librelane()
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            self.assertEqual(keys() & set("rnecs"), set("rnc"))
+            await pilot.press("n")
+            await self.ended(app, pilot)
+            self.assertEqual(keys() & set("rnecs"), set("rnec"))
+            await pilot.press("c")
+            await self.ended(app, pilot)
+            self.assertEqual(keys() & set("rnecs"), set("re"))
+            app.running = True
+            app.refresh_bindings()
+            await pilot.pause()
+            self.assertEqual(keys() & set("rnecs"), set("s"))
+            app.running = False
+
     async def test_flow_ends_behind_the_command_palette(self):
         self.use_staged_librelane()
         app = self.app()
@@ -321,9 +342,9 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             # Select with the mouse, and press Ctrl+C.
             await pilot.press("3")
             await pilot.pause()
-            await pilot.mouse_down("#results", offset=(3, 1))
-            await pilot.hover("#results", offset=(19, 1))
-            await pilot.mouse_up("#results", offset=(19, 1))
+            await pilot.mouse_down("#results", offset=(3, 3))
+            await pilot.hover("#results", offset=(19, 3))
+            await pilot.mouse_up("#results", offset=(19, 3))
             await pilot.press("ctrl+c")
             await self.wait_for(pilot, lambda: self.clipboard().startswith("Setup violations"))
             self.assertEqual(self.clipboard().count("\n"), 0)
@@ -361,7 +382,7 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
         app = self.app()
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            self.assertIn("Opened", self.text(app, "#status"))
+            self.assertIn("t: Next is Floorplan", self.text(app, "#status"))
             self.assertEqual(self.stages(app)[:2], ["done", "next"])
             self.assertEqual(len(self.steps(app)), 12)
             await pilot.press("n")

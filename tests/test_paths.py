@@ -149,7 +149,18 @@ class PathsTest(unittest.TestCase):
         self.assertIn("1.2 ns is in buffers that were added to fix hold", text)
         self.assertRegex(text, r"after fixing setup and hold: +3\.20 ns\n.*real wires: +-0\.71 ns")
         self.assertIn("assign source = sources[channel];", text)
-        self.assertIn("without a register", timing.describe(timing.groups[1]))
+        # No advice for what already passes with room to spare.
+        self.assertIn("nothing to change", timing.describe(timing.groups[1]))
+        self.assertNotIn("What to try", timing.describe(timing.groups[1]))
+
+    def test_input_to_output(self):
+        path_ = path("data_in", "data_out", [("_8_", "buf_1", 1, 13.0, "_80_")], -0.2, launch=4.0)
+        report = self.run_dir / "56-openroad-stapostpnr" / "max_ss" / "max.rpt"
+        report.write_text(path_)
+        (self.run_dir / "56-openroad-stapostpnr" / "state_out.json").write_text("{} ")
+        os.utime(self.run_dir / "56-openroad-stapostpnr" / "state_out.json", (4e9, 4e9))
+        timing = find_timing(self.run_dir)
+        self.assertIn("without a register", timing.describe(timing.groups[0]))
 
     def test_rtl_that_changed(self):
         timing = find_timing(self.run_dir)
@@ -173,7 +184,7 @@ class PathsTest(unittest.TestCase):
         code, out = run()
         self.assertEqual(code, 0)
         self.assertRegex(out, r"1 +-0\.71 ns +1 +dma\.regs\.channel\n")
-        self.assertIn("WHAT TO TRY", run("-n", "1")[1])
+        self.assertIn("What to try", run("-n", "1")[1])
         self.assertEqual(run("-n", "3")[0], 1)
 
 

@@ -140,5 +140,5 @@ class ViolationsTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(out, r"1  met1 +25\.20, 88\.27 +Short: a, b\[3\]\n")
         self.assertRegex(out, r"3  met1 +12\.34, 56\.00 +Antenna: n1, 1\.5x the limit\n")
-        self.assertIn("WHAT TO DO", self.run_cli("-n", "3")[1])
+        self.assertIn("What to do", self.run_cli("-n", "3")[1])
         self.assertEqual(self.run_cli("-n", "4")[0], 1)

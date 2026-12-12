@@ -86,11 +86,11 @@ class CliTest(FakeDesign, unittest.TestCase):
 
     def test_explain(self):
         _, out = self.run_design()
-        self.assertRegex(out, r"needs fixing +SETUP +x1 ")
+        self.assertRegex(out, r"needs fixing +Setup violations")
         code, out = self.run_cli("explain", self.design / "runs" / "t")
         self.assertEqual(code, 0)
         self.assertIn("[RSZ-0020] found 2 floating nets.", out)
-        self.assertIn("WHAT IT MEANS", out)
+        self.assertIn("What it means", out)
         self.assertIn("CUTCLASS", self.run_cli("explain", "drt-0349")[1])
         self.assertIn("EST-0026", self.run_cli("explain")[1])
         for bad in ["XYZ-9999", self.design]:

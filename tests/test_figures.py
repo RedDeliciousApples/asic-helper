@@ -62,7 +62,7 @@ class FiguresTest(unittest.TestCase):
     def test_changes_in_finished_runs(self):
         self.make_run("new", 2.6, 0.3)
         session = Session(Request(self.design), "new")
-        self.assertNotIn("FINISHED RUNS", session.describe(4))
+        self.assertNotIn("finished runs", session.describe(4))
         self.make_run("old", 0.09, 0.1, end=(-1.37, -0.07))
         text = session.describe(4)
         self.assertIn("old, setup: 0.09 ns here, -1.37 ns at the end", text)

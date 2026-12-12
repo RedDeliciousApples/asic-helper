@@ -9,6 +9,7 @@ from pathlib import Path
 from .history import StepDir, current_steps
 from .results import load_config
 from .rtl import find_signal
+from .text import heading
 from .timing import HIGH_FANOUT
 
 _ANALYSES = {
@@ -117,14 +118,13 @@ class Timing:
         end = self._end_name(path)
         parts = [
             f"{group.name} -> {end}\n"
-            f"Slack {path.slack:.2f} ns. {group.failing} of the {len(group.paths)} reported paths from "
-            f"{group.name} fail.",
-            "WHERE THE TIME GOES\n" + self._breakdown(path, hops, launch),
+            f"Slack {path.slack:.2f} ns. " + self._verdict(group),
+            f"{heading('Where the time goes')}\n" + self._breakdown(path, hops, launch),
         ]
-        if self.analysis not in _BEFORE_REPAIR:
-            parts.append("WHAT TO TRY\n" + "\n".join(f"- {a}" for a in advice(path, hops, launch)))
+        if path.slack < self.enough and self.analysis not in _BEFORE_REPAIR:
+            parts.append(f"{heading('What to try')}\n" + "\n".join(f"- {a}" for a in advice(path, hops, launch)))
         if history := self._history(group.name):
-            parts.append(f"THIS GROUP IN EARLIER STAGES\n{history}")
+            parts.append(f"{heading('These paths in earlier stages')}\n{history}")
         if not path.from_port:
             files = [str(f) for f in config.get("VERILOG_FILES") or []]
             lines = find_signal(files, config.get("DESIGN_NAME") or "", group.name)
@@ -135,9 +135,21 @@ class Timing:
                 text = "\n".join(f"{file}\n" + "\n".join(found) for file, found in by_file.items())
                 if any(file.stat().st_mtime > self._synthesized() for file in by_file):
                     text = "This file changed after the run, so the run had different RTL.\n" + text
-                parts.append(f"{group.name.split('.')[-1].upper()} IN THE RTL\n{text}")
-        parts.append("THE PATH, CELL BY CELL\n" + _table(hops))
+                parts.append(f"{heading(group.name.split('.')[-1] + ' in the RTL')}\n{text}")
+        parts.append(f"{heading('The path, cell by cell')}\n" + _table(hops))
         return "\n\n".join(parts)
+
+    @property
+    def enough(self) -> float:
+        """ns of slack that's no reason to change anything. Estimates need more, as they get worse."""
+        return 0.5 if self.analysis == "openroad-stapostpnr" else 2.0
+
+    def _verdict(self, group: Group) -> str:
+        if group.failing:
+            return f"{group.failing} of the {len(group.paths)} reported paths from {group.name} fail."
+        if group.slack >= self.enough:
+            return "It passes, so there's nothing to change."
+        return "It passes, but only just."
 
     def _synthesized(self) -> float:
         """When the RTL was read."""
@@ -284,8 +296,6 @@ def read_hops(path: TimedPath) -> tuple[list[Hop], float]:
 
 
 def advice(path: TimedPath, hops: list[Hop], launch: float) -> list[str]:
-    if path.slack >= 2:
-        return ["Nothing, this path has room."]
     total = max(hops[-1].time - launch, 0.001) if hops else 1
     time = Counter()
     for hop in hops:

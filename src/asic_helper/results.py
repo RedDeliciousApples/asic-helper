@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from .history import current_steps
+from .text import heading
 
 # (label, metric). Each metric counts violations, so anything but 0 is a problem.
 CHECKS = [
@@ -71,9 +72,21 @@ def tool_errors(run_dir: Path) -> dict[Path, list[str]]:
     return errors
 
 
+def verdict(metrics: dict) -> str:
+    """The answer in one line."""
+    failing = [label for label, metric in CHECKS if metrics.get(metric)]
+    if any(metric not in metrics for _, metric in CHECKS):
+        return "Not finished. These numbers can still change."
+    if failing:
+        return f"Needs work: {', '.join(label[0].lower() + label[1:] if label[1].islower() else label for label in failing)}."
+    slacks = [(name, metrics.get(f"timing__{name}__ws")) for name in ("setup", "hold")]
+    room = " and ".join(f"{slack:.2f} ns of {name} slack" for name, slack in slacks if slack is not None)
+    return "All checks pass" + (f", with {room} to spare." if room else ".")
+
+
 def summary(run_dir: Path) -> str:
     metrics = load_metrics(run_dir)
-    lines = []
+    lines = [heading(verdict(metrics)), ""]
     for label, metric in CHECKS:
         value = metrics.get(metric)
         if value is None:

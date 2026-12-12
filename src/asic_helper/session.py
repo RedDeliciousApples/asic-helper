@@ -12,6 +12,7 @@ from .plan import PlanError, Request, clean_value, format_value
 from .results import load_config
 from .runner import Flow
 from .stages import POSITIONS, STAGES, Stage, slug
+from .text import heading
 from .timing import explain_before_repair, worst_path
 from .violations import Spot, find_violations
 
@@ -124,14 +125,14 @@ class Session:
         history = [a for a in attempts(self.run_dir, stage) if a.complete]
         if history:
             parts.append(self._compare(stage, history[-MAX_ATTEMPTS:]))
-            parts.append(f"WHAT TO LOOK AT\n{stage.look_at}")
+            parts.append(f"{heading('What to look at')}\n{stage.look_at}")
             if stage.name == "Clock tree" and (comparison := self._earlier_changes()):
-                parts.append(f"HOW MUCH IT CHANGED IN FINISHED RUNS\n{comparison}")
+                parts.append(f"{heading('How much it changed in finished runs')}\n{comparison}")
             if stage.name in ("Synthesis", "Placement"):
                 timed = [p for step in history[-1].steps if (p := worst_path(step.path))]
                 if timed:
                     repaired = load_config(self.run_dir).get("RUN_POST_GPL_DESIGN_REPAIR", True)
-                    parts.append(f"WORST SETUP PATH\n{explain_before_repair(timed[-1], repaired)}")
+                    parts.append(f"{heading('Worst setup path')}\n{explain_before_repair(timed[-1], repaired)}")
             if picture := self._draw(stage, history[-1]):
                 parts.append(picture)
         if stage.settings:
@@ -141,7 +142,7 @@ class Session:
                 changed = " (changed)" if setting.name in self.overrides else ""
                 value = values[setting.name] or "not set"
                 lines.append(f"{setting.name} = {value}{changed}\n    {setting.hint}")
-            parts.append("SETTINGS (press e to change them)\n" + "\n".join(lines))
+            parts.append(f"{heading('Settings')}\n" + "\n".join(lines))
         return "\n\n".join(parts)
 
     def _compare(self, stage: Stage, history: list[Attempt]) -> str:
@@ -154,13 +155,12 @@ class Session:
                 values = [format_value(a.config.get(setting.name)) or "not set" for a in history]
                 if len(set(values)) > 1:
                     rows.append((setting.name, values))
-        heads = [""] * len(history)
+        heads = [f"try {i}" for i in range(1, len(history))] + ["latest"]
         if len(history) > 1:
-            heads = [f"try {i}" for i in range(1, len(history))] + ["latest"]
-        rows.insert(0, ("RESULT", heads))
+            rows.insert(0, ("", heads))
         first = max(len(label) for label, _ in rows) + 2
         widths = [max(len(values[i]) for _, values in rows) + 2 for i in range(len(history))]
-        return "\n".join(
+        return f"{heading('Result')}\n" + "\n".join(
             (label.ljust(first) + "".join(v.ljust(w) for v, w in zip(values, widths))).rstrip()
             for label, values in rows
         )
