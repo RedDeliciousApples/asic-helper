@@ -161,11 +161,14 @@ def draw(
                     grid[row][column] = "┼" if crossing else "│" if vertical else "─"
         legend.append("│ ─ power and ground straps")
     if clock:
-        for name, _, x, y in layout.cells:
-            if name.startswith("clkbuf_"):
-                row, column = locate(x, y)
-                grid[row][column] = "C"
-        legend.append("C clock buffer")
+        buffers = [c for c in layout.cells if c[0].startswith("clkbuf_")]
+        # There can be hundreds at the last level, which would cover everything.
+        upper = [c for c in buffers if not c[0].startswith("clkbuf_leaf_")]
+        for _, _, x, y in upper or buffers:
+            row, column = locate(x, y)
+            grid[row][column] = "C"
+        hidden = len(buffers) - len(upper) if upper else 0
+        legend.append("C clock buffer" + (f" (not shown: {hidden} at the last level)" if hidden else ""))
     for x, y in marks or []:
         row, column = locate(x, y)
         grid[row][column] = "X"

@@ -16,7 +16,8 @@ class Stage:
     look_at: str
     steps: tuple[str, ...]
     settings: tuple[Setting, ...]
-    figures: tuple[tuple[str, str, str], ...]  # label, metric, format
+    # Label, metric and format. Some aren't LibreLane's metrics: see figures.py.
+    figures: tuple[tuple[str, str, str], ...]
 
     @property
     def first(self) -> str:
@@ -154,9 +155,11 @@ STAGES = (
     Stage(
         "Clock tree",
         "Splits the clock with a tree of buffers (CTS), and then fixes setup and hold.",
-        "Skew is how much earlier the clock arrives at one flip-flop than at another. A lot of skew "
-        "gives hold violations, which are fixed with extra buffers. So if there are many hold "
-        "buffers, try to lower the skew. Both slacks should be positive after this.",
+        "The slacks are still estimates, and usually get worse with the real wires. So they need some "
+        "room above 0, and more for a large design. The margins below set how much the repair aims for. "
+        "More hold margin costs many buffers, so watch the utilization.\n"
+        "Skew is how much earlier the clock arrives at one flip-flop than at another. A lot of it gives "
+        "hold violations. The margins don't change it, only the CTS settings do.",
         (
             "OpenROAD.CTS",
             "OpenROAD.STAMidPNR-1",
@@ -175,9 +178,10 @@ STAGES = (
         (
             ("Skew (setup)", "clock__skew__worst_setup", "{:.3f} ns"),
             ("Skew (hold)", "clock__skew__worst_hold", "{:.3f} ns"),
-            *_SLACK,
-            ("Hold buffers", "design__instance__count__hold_buffer", "{:.0f}"),
-            ("Setup buffers", "design__instance__count__setup_buffer", "{:.0f}"),
+            ("Setup slack", "timing__setup__ws", "{:.3f} ns"),
+            ("  in corner", "asic_helper:corner", "{}"),
+            ("Hold slack, all corners", "asic_helper:hold_slack", "{:.3f} ns"),
+            ("Hold buffers", "asic_helper:hold_buffers", "{:.0f}"),
             _UTILIZATION,
         ),
     ),

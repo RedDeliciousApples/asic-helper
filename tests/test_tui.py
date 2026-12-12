@@ -257,6 +257,28 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(self.stages(app)), {"done"})
             self.assertIn("Finished", self.text(app, "#status"))
 
+    async def test_the_stage_that_is_done_again_is_shown_as_running(self):
+        self.use_staged_librelane()
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            for _ in range(3):
+                await pilot.press("n")
+                await self.ended(app, pilot)
+            seen = []
+            refresh = app.refresh_stages
+
+            def spy(*args):
+                refresh(*args)
+                if app.running:
+                    seen.append(self.stages(app))
+
+            with unittest.mock.patch.object(app, "refresh_stages", spy):
+                app.run_stages(2, 2)
+                await self.ended(app, pilot)
+            self.assertTrue(seen)
+            for statuses in seen:
+                self.assertEqual([i for i, s in enumerate(statuses) if s == "running"], [2])
+
     async def test_flow_ends_behind_the_command_palette(self):
         self.use_staged_librelane()
         app = self.app()

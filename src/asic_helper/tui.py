@@ -585,7 +585,11 @@ class AsicHelper(App[None]):
             return
         session, browser = self.session, self.query_one("#stages", Browser)
         statuses = [session.status(i) for i in range(len(STAGES))]
-        if self.running and (current := session.next_stage()) is not None:
+        if self.running:
+            # Not the next stage: when one is done again, its old result still counts at first.
+            current = next((i for i, s in enumerate(STAGES) if self._current_step in s.steps), None)
+            if current is None:
+                current = self._stages[0] if self._stages else 0
             statuses[current] = "running"
         if cursor is None:
             cursor = browser.cursor

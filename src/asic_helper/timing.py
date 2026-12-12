@@ -63,7 +63,7 @@ def read_paths(report: Path) -> Iterator[TimingPath]:
                 yield path
 
 
-def explain_before_repair(path: TimingPath) -> str:
+def explain_before_repair(path: TimingPath, repaired: bool = True) -> str:
     """For the stages before high-fanout nets have buffers."""
     text = f"From {path.start} to {path.end}, with {path.slack:.2f} ns of slack.\n"
     if path.cell:
@@ -75,6 +75,11 @@ def explain_before_repair(path: TimingPath) -> str:
     if path.slack >= 0:
         return text + "There are no setup violations at this point."
     if path.fanout >= HIGH_FANOUT and path.delay > path.arrival / 4:
+        if not repaired:
+            return text + (
+                "That net doesn't have buffers, and RUN_POST_GPL_DESIGN_REPAIR is false, so it won't get "
+                "them at the end of Placement either. Set it to true."
+            )
         return text + (
             "That net doesn't have buffers yet. The flow adds them at the end of Placement, so most of "
             "this usually goes away. Look at the slack after the Clock tree stage."

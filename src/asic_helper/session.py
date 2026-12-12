@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .estimate import Estimate, duration, estimate
+from .figures import figure
 from .history import Attempt, StepDir, attempts, current_steps
 from .layout import draw, read_cell_sizes, read_layout
 from .plan import PlanError, Request, clean_value, format_value
@@ -123,10 +124,13 @@ class Session:
         if history:
             parts.append(self._compare(stage, history[-MAX_ATTEMPTS:]))
             parts.append(f"WHAT TO LOOK AT\n{stage.look_at}")
+            if stage.name == "Clock tree" and (comparison := self._compare_with_end(history[-1])):
+                parts.append(f"HOW MUCH IT CAN STILL CHANGE\n{comparison}")
             if stage.name in ("Synthesis", "Placement"):
                 timed = [p for step in history[-1].steps if (p := worst_path(step.path))]
                 if timed:
-                    parts.append(f"WORST SETUP PATH\n{explain_before_repair(timed[-1])}")
+                    repaired = load_config(self.run_dir).get("RUN_POST_GPL_DESIGN_REPAIR", True)
+                    parts.append(f"WORST SETUP PATH\n{explain_before_repair(timed[-1], repaired)}")
             if picture := self._draw(stage, history[-1]):
                 parts.append(picture)
         if stage.settings:
@@ -141,7 +145,7 @@ class Session:
 
     def _compare(self, stage: Stage, history: list[Attempt]) -> str:
         """The numbers of each attempt next to each other, and what was different."""
-        rows = [(label, [_figure(a, metric, fmt) for a in history])
+        rows = [(label, [_format(a, metric, fmt) for a in history])
                 for label, metric, fmt in stage.figures]  # fmt: skip
         rows.append(("Time", [duration(a.seconds) for a in history]))
         if len(history) > 1:
@@ -159,6 +163,31 @@ class Session:
             (label.ljust(first) + "".join(v.ljust(w) for v, w in zip(values, widths))).rstrip()
             for label, values in rows
         )
+
+    def _compare_with_end(self, attempt: Attempt) -> str:
+        """What the slacks became in the last run of this design that was finished."""
+        clock, finish = next(s for s in STAGES if s.name == "Clock tree"), STAGES[-1]
+        ended = []
+        for run_dir in self.run_dir.parent.glob("*/"):
+            pair = [a for s in (clock, finish) for a in attempts(run_dir, s) if a.current and a.complete]
+            if len(pair) == 2:
+                ended.append((pair[1].steps[-1].path.stat().st_mtime, run_dir.name, *pair))
+        if not ended:
+            return ""
+        _, name, before, after = max(ended, key=lambda item: item[0])
+        lines = []
+        for label, metric, end_metric in [
+            ("Setup", "timing__setup__ws", "timing__setup__ws"),
+            ("Hold", "asic_helper:hold_slack", "timing__hold__ws"),
+        ]:
+            start, end, now = figure(before, metric), figure(after, end_metric), figure(attempt, metric)
+            if start is None or end is None or now is None:
+                continue
+            line = f"{label}: from {start:.2f} ns after this stage to {end:.2f} ns at the end."
+            if attempt.steps[-1].path != before.steps[-1].path:
+                line += f" The same change now would give {now + end - start:.2f} ns."
+            lines.append(line)
+        return "\n".join([f"In run {name}:", *lines]) if lines else ""
 
     def _draw(self, stage: Stage, attempt: Attempt) -> str:
         file = attempt.file("*.def")
@@ -181,9 +210,6 @@ class Session:
         return draw(layout, sizes, clock=stage.name == "Clock tree", marks=marks)
 
 
-def _figure(attempt: Attempt, metric: str, fmt: str) -> str:
-    value = attempt.metrics.get(metric)
-    # OpenROAD gives 1e30 or so if there are no paths.
-    if value is None or (isinstance(value, (int, float)) and abs(value) > 1e20):
-        return "-"
-    return fmt.format(value)
+def _format(attempt: Attempt, metric: str, fmt: str) -> str:
+    value = figure(attempt, metric)
+    return "-" if value is None else fmt.format(value)

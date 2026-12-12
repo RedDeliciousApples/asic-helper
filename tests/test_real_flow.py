@@ -11,6 +11,7 @@ from asic_helper import results
 from asic_helper.estimate import estimate
 from asic_helper.explanations import ANTENNA, DRC_KINDS, EXPLANATIONS
 from asic_helper.findings import find_warnings
+from asic_helper.figures import figure
 from asic_helper.history import all_steps, current_steps
 from asic_helper.layout import read_layout
 from asic_helper.plan import Request
@@ -66,7 +67,11 @@ class RealFlowTest(unittest.TestCase):
             # Every number that a stage shows is there.
             for stage in STAGES[:5]:
                 metrics = session.done(stage).metrics
-                self.assertEqual([m for _, m, _ in stage.figures if m not in metrics], [])
+                ours = [m for _, m, _ in stage.figures if m.startswith("asic_helper:")]
+                missing = [m for _, m, _ in stage.figures if m not in metrics and m not in ours]
+                self.assertEqual(missing, [])
+                for metric in ours:
+                    self.assertIsNotNone(figure(session.done(stage), metric), metric)
 
             # LibreLane takes every setting the way the form shows it, and it stays the same.
             before = results.load_config(session.run_dir)
@@ -114,7 +119,7 @@ class RealFlowTest(unittest.TestCase):
             self.assertEqual(on_disk - {e.dir for e in started}, set())
 
             metrics = results.load_metrics(flow.run_dir)
-            figures = {metric for stage in STAGES for _, metric, _ in stage.figures}
+            figures = {m for stage in STAGES for _, m, _ in stage.figures if ":" not in m}
             self.assertEqual(figures - metrics.keys(), set())
             self.assertEqual({s.slug for s in all_steps(flow.run_dir)} - POSITIONS.keys(), set())
             self.assertEqual({name: metrics.get(m) for name, m in results.CHECKS},
