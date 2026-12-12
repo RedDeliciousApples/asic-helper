@@ -14,6 +14,7 @@ from asic_helper.findings import find_warnings
 from asic_helper.figures import figure
 from asic_helper.history import all_steps, current_steps
 from asic_helper.layout import read_layout
+from asic_helper.paths import find_timing, read_hops
 from asic_helper.plan import Request
 from asic_helper.runner import Flow, StepFinished, StepStarted
 from asic_helper.session import Session
@@ -136,5 +137,16 @@ class RealFlowTest(unittest.TestCase):
             settings = {s for e in explanations for s in e.settings}
             settings |= {s.name for stage in STAGES for s in stage.settings}
             self.assertEqual(settings - config.keys(), set())
+
+            # The slowest paths of a counter start at its bits, or at an input.
+            timing = find_timing(flow.run_dir)
+            self.assertEqual(timing.analysis, "openroad-stapostpnr")
+            self.assertLessEqual({g.name for g in timing.groups}, {"count", "enable", "clear", "reset_n"})
+            self.assertAlmostEqual(timing.groups[0].slack, metrics["timing__setup__ws"], places=3)
+            count = next(g for g in timing.groups if g.name == "count")
+            hops, launch = read_hops(count.paths[0])
+            self.assertGreater(launch, 0)
+            self.assertGreater(len(hops), 1)
+            self.assertIn("count <= count + 8'd1;", timing.describe(count))
 
             self.assertIsNotNone(estimate(flow.run_dir.parent, None, None))

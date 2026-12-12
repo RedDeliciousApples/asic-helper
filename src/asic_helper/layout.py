@@ -29,6 +29,7 @@ _STRAP = re.compile(
     r"(?:ROUTED|NEW) (\S+) ([1-9]\d*) \+ SHAPE (?:STRIPE|RING) "
     r"\( (-?\d+) (-?\d+) (?:\d+ )?\) \( (\S+) (\S+) (?:\d+ )?\)"
 )
+_FILLER = re.compile(r"_(fill|decap|fakediode)(_|$)")
 _SIZE = re.compile(r"SIZE\s+([\d.]+)\s+BY\s+([\d.]+)")
 
 
@@ -137,6 +138,8 @@ def draw(
     if sizes:
         filled = [[0.0] * width for _ in range(height)]
         for _, kind, x, y in layout.cells:
+            if _FILLER.search(kind):
+                continue  # added at the end, so that everything is full
             cell_width, cell_height = sizes.get(kind, (0, 0))
             row, first_column = locate(x, y + cell_height / 2)
             _, last_column = locate(x + cell_width, y)

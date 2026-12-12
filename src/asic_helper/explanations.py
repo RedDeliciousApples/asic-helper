@@ -153,8 +153,9 @@ EXPLANATIONS = {
         "paths it arrives too late in at least one corner. Negative slack is how late.\n\n"
         + _TIMING_CORNERS
         + " Setup problems usually show up in ss first.",
-        "Find the worst paths in the STAPostPNR step, in max.rpt of the failing corner. Then use a "
-        "longer clock period, also in the .sdc, or put a register in the middle of the path. If "
+        "See where the slow paths start in the Timing tab, or with: asic-helper timing RUN_DIR. It also "
+        "shows where their time goes, and the RTL. Then do a part of it a cycle earlier, use a longer "
+        "clock period, also in the .sdc, or put a register in the middle of the path. If "
         "only a little is missing, optimizing with more margin may be enough. If the paths start or "
         "end at a port, check that the input and output delays in the .sdc are realistic.",
         ("CLOCK_PERIOD", "PL_RESIZER_SETUP_SLACK_MARGIN", "RUN_POST_GRT_RESIZER_TIMING"),

@@ -157,7 +157,8 @@ STAGES = (
         "Splits the clock with a tree of buffers (CTS), and then fixes setup and hold.",
         "The slacks are still estimates, and usually get worse with the real wires. So they need some "
         "room above 0, and more for a large design. The margins below set how much the repair aims for. "
-        "More hold margin costs many buffers, so watch the utilization.\n"
+        "More hold margin costs many buffers, so watch the utilization. The Timing tab shows the worst "
+        "paths.\n"
         "Skew is how much earlier the clock arrives at one flip-flop than at another. A lot of it gives "
         "hold violations. The margins don't change it, only the CTS settings do.",
         (
@@ -228,7 +229,8 @@ STAGES = (
     Stage(
         "Finish",
         "Fills the gaps, extracts the real wires, writes the GDS and checks everything.",
-        "These are the numbers that count. The Results tab has the same in more detail.",
+        "These are the numbers that count. The Results tab has more of them. If the setup slack is "
+        "negative, the Timing tab shows which paths are too slow, and where to look.",
         (
             "OpenROAD.FillInsertion",
             "Odb.CellFrequencyTables",

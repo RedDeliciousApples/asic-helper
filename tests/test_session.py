@@ -137,6 +137,10 @@ class LayoutTest(FakeDesign, unittest.TestCase):
         self.assertEqual(picture[12].count("─"), 32)  # 10 to 90 um, with one crossing
         self.assertEqual(picture[12].count("┼"), 1)
         self.assertEqual(sum("│" in line[1:-1] for line in picture[1:-2]), 16)
+        filler = LAYOUT.replace("END COMPONENTS", "    - f x__fill_8 + PLACED ( 10000 10000 ) N ;\nEND COMPONENTS")
+        path.with_name("b.def").write_text(filler)
+        grid = draw(read_layout(path.with_name("b.def")), {"x__fill_8": (50, 50)}).rsplit("\n", 1)[0]
+        self.assertNotIn("█", grid)
         full = draw(layout, {"big": (20, 20)}, clock=True, marks=[(1, 1)])
         self.assertIn("C", full.splitlines()[10])
         self.assertIn("█", full)

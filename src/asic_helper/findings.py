@@ -138,9 +138,11 @@ def wrap(text: str, width: int) -> str:
     if not width:
         return text
     return "\n".join(
-        textwrap.fill(line, width, break_long_words=False, break_on_hyphens=False)
+        # Tables and code stay as they are.
+        line if line.startswith(" ") or len(line) <= width
+        else textwrap.fill(line, width, break_long_words=False, break_on_hyphens=False)
         for line in text.split("\n")
-    )
+    )  # fmt: skip
 
 
 def _read_lines(path: Path) -> list[str]:

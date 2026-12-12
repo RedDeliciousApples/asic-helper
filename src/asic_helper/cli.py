@@ -9,6 +9,7 @@ from . import results
 from .estimate import duration
 from .explanations import EXPLANATIONS
 from .findings import describe, explain, find_warnings, wrap
+from .paths import find_timing
 from .plan import PlanError, Request
 from .runner import LibreLaneNotFound, MessageFilter, StepFinished, StepStarted
 from .violations import find_violations
@@ -47,6 +48,11 @@ def main(argv: list[str] | None = None) -> int:
     violations.add_argument("-n", "--details", type=int, metavar="N",
                             help="show everything about number N in the list")
 
+    timing = commands.add_parser("timing", help="show a run's slowest paths, and where to look")
+    timing.add_argument("run_dir", type=Path)
+    timing.add_argument("-n", "--details", type=int, metavar="N",
+                        help="show everything about number N in the list")
+
     args = parser.parse_args(argv)
     if args.command == "report":
         if not results.load_metrics(args.run_dir):
@@ -58,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
         return print_explanations(args.what)
     if args.command == "violations":
         return print_violations(args.run_dir, args.details)
+    if args.command == "timing":
+        return print_timing(args.run_dir, args.details)
 
     request = Request(
         args.config, args.tag, args.from_step, args.to_step, args.set, args.overwrite
@@ -127,6 +135,8 @@ def run_flow(request: Request, verbose: bool) -> int:
                 code = finding.code or "-"
                 print(f"  {finding.verdict:18}{code:14}x{finding.count_text:7}{finding.title}")
             print(f"\nTo learn what they mean: asic-helper explain {flow.run_dir}")
+        if results.load_metrics(flow.run_dir).get("timing__setup_vio__count"):
+            print(f"To see which paths are too slow: asic-helper timing {flow.run_dir}")
         if find_violations(flow.run_dir).all:
             print(f"To see where the violations are: asic-helper violations {flow.run_dir}")
     return flow.returncode or 0
@@ -171,6 +181,25 @@ def print_violations(run_dir: Path, number: int | None) -> int:
         for i, v in enumerate(violations.all, 1):
             print(f"{i:4}  {v.layer:8}{v.location:20}{v.title}")
         print(f"\nFor more about one: asic-helper violations {run_dir} -n NUMBER")
+    return 0
+
+
+def print_timing(run_dir: Path, number: int | None) -> int:
+    if not (run_dir / "flow.log").is_file():
+        return fail(f"{run_dir} is not a run directory")
+    timing = find_timing(run_dir)
+    if number is not None:
+        if not 1 <= number <= len(timing.groups):
+            return fail(f"there is no number {number}, the list has {len(timing.groups)}")
+        width = min(shutil.get_terminal_size().columns, 100)
+        print(wrap(timing.describe(timing.groups[number - 1]), width))
+        return 0
+    print(timing.summary())
+    if timing.groups:
+        print(f"\n{'':6}{'Slack':>9}  {'Failing':>7}  Paths from")
+        for i, group in enumerate(timing.groups, 1):
+            print(f"{i:4}  {group.slack:6.2f} ns  {group.failing:7}  {group.name}")
+        print(f"\nFor more about one: asic-helper timing {run_dir} -n NUMBER")
     return 0
 
 

@@ -10,6 +10,7 @@ from asic_helper.plan import Request
 from asic_helper.runner import Flow
 from asic_helper.tui import AsicHelper, MessageList
 from fake import FakeDesign
+from test_paths import write_timing
 from test_violations import write_violations
 
 
@@ -88,6 +89,22 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIn("VGND and VPWR", self.text(app, "#warnings .details"))
 
+    async def test_timing(self):
+        self.use_staged_librelane()
+        write_timing(self.design / "runs" / "t")
+        app = self.app()
+        async with app.run_test(size=(120, 40)) as pilot:
+            table = app.query_one("#timing DataTable")
+            await self.wait_for(pilot, lambda: table.row_count == 2)
+            self.assertIn("1 setup path fails", self.text(app, "#timing .summary"))
+            self.assertEqual(str(table.get_row_at(0)[2]), "dma.regs.channel")
+            await pilot.press("7")
+            await pilot.pause()
+            self.assertIn("Slack -0.71 ns", self.text(app, "#timing .details"))
+            await pilot.press("down")
+            await pilot.pause()
+            self.assertIn("without a register", self.text(app, "#timing .details"))
+
     async def test_violations_can_be_browsed(self):
         app = self.app()
         async with app.run_test(size=(120, 40)) as pilot:
@@ -110,7 +127,7 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
         app = self.app()
         async with app.run_test(size=(100, 30)) as pilot:
             tabs = {"1": "#messages", "2": "#log", "3": "#results", "4": "#warnings", "5": "#violations",
-                    "6": "#stages"}
+                    "6": "#stages", "7": "#timing"}
             for key, selector in tabs.items():
                 await pilot.press(key)
                 await pilot.pause()
@@ -123,15 +140,16 @@ class TuiTest(FakeDesign, unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(120, 40)) as pilot:
             tabs = app.query_one(TabbedContent)
             seen = []
-            for _ in range(6):
+            for _ in range(7):
                 await pilot.press("right")
                 await pilot.pause()
                 seen.append(tabs.active)
-            order = ["log", "results", "warnings", "violations", "stages", "messages"]
+            order = ["log", "results", "warnings", "violations", "stages", "timing"]
+            order.append("messages")
             self.assertEqual(seen, [f"{name}-tab" for name in order])
             await pilot.press("left")
             await pilot.pause()
-            self.assertEqual(tabs.active, "stages-tab")
+            self.assertEqual(tabs.active, "timing-tab")
             # Also when a log has the focus.
             await pilot.press("2")
             await pilot.pause()

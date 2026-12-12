@@ -17,8 +17,9 @@ uv run asic-helper report examples/dma_fifo/runs/<tag>    # show a run's summary
 ```
 
 In the TUI, `r` runs the whole flow and `s` stops it. Select a step with the arrow keys and press enter to see
-its log, also while it's running. The left and right arrow keys, or `1` to `6`, switch
-between messages, the log, results, warnings, violations and stages.
+its log, also while it's running. The left and right arrow keys, or `1` to `7`, switch
+between messages, the log, results, warnings, violations, stages
+and timing.
 To copy text, select it with the mouse and press Ctrl+C, or press `y` to copy
 everything in the tab. On Linux, this needs `wl-clipboard` (Wayland) or `xclip` (X11), unless the
 terminal supports copying by apps. To select the way your terminal does, hold Shift.
@@ -82,6 +83,18 @@ The router, Magic and KLayout all check the layout, and report one problem in ma
 merges what's close together on a layer into one place, with its location, the nets and what each tool
 says. Antenna violations are listed by pin. The TUI has the same in its Violations tab (`5`).
 
+## Timing
+
+```sh
+uv run asic-helper timing <design>/runs/<tag>       # where the slowest paths start
+uv run asic-helper timing <design>/runs/<tag> -n 1  # where the time goes, what to try, and the RTL
+```
+
+The timing reports have thousands of paths, but they often start at a few registers. This groups them
+by that, from the corner with the worst setup slack. For each group it shows where the time of the worst
+path goes, how the group did in earlier stages, and the lines in the RTL that use the register. The TUI
+has the same in its Timing tab (`7`). Hold isn't included.
+
 ## Exit code
 
 The exit code is LibreLane's. By default LibreLane only fails on timing violations in the typical
@@ -110,7 +123,8 @@ checked against, so `--set CLOCK_PERIOD=...` isn't enough to change it.
 - `findings.py` finds a run's warnings, and `explanations.py` says what they mean.
 - `session.py` runs a flow stage by stage. `stages.py` has the stages and their settings, `history.py`
   works out which steps still count after doing one again, and `layout.py` draws the map.
-- `timing.py` reads the worst path from the timing reports.
+- `paths.py` groups the slowest paths and says where to look, and `rtl.py` finds a register in the RTL.
+  `timing.py` looks at the worst path before nets have their buffers.
 - `violations.py` finds DRC and antenna violations.
 - `estimate.py` predicts how long a run will take.
 - `cli.py` is the command line, and `tui.py` is the full-screen interface.

@@ -30,6 +30,7 @@ from . import clipboard, results
 from .estimate import Estimate, duration
 from .explanations import CHECK, FIX
 from .findings import describe, find_warnings
+from .paths import Timing, find_timing
 from .plan import PlanError, Request
 from .runner import (
     LOG_DIR,
@@ -243,6 +244,7 @@ class AsicHelper(App[None]):
         Binding("4", "show_tab('warnings-tab')", "Warnings", show=False),
         Binding("5", "show_tab('violations-tab')", "Violations", show=False),
         Binding("6", "show_tab('stages-tab')", "Stages", show=False),
+        Binding("7", "show_tab('timing-tab')", "Timing", show=False),
         ("q", "quit", "Quit"),
     ]
 
@@ -282,6 +284,8 @@ class AsicHelper(App[None]):
                     yield Browser(["Layer", "At (um)", "What"], id="violations")
                 with TabPane("Stages", id="stages-tab"):
                     yield Browser(["Stage", "Status"], id="stages")
+                with TabPane("Timing", id="timing-tab"):
+                    yield Browser(["Slack (ns)", "Failing", "Paths from"], id="timing")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -606,9 +610,36 @@ class AsicHelper(App[None]):
             cursor=cursor,
         )
 
+    @work(exclusive=True, group="timing")
+    async def refresh_timing(self) -> None:
+        """In the background, because the reports are large."""
+        if not self.session:
+            return
+
+        def load(run_dir: Path) -> tuple[Timing, str]:
+            timing = find_timing(run_dir)
+            return timing, timing.describe(timing.groups[0]) if timing.groups else ""
+
+        timing, first = await asyncio.to_thread(load, self.session.run_dir)
+        details = [lambda g=group: timing.describe(g) for group in timing.groups]
+        self.query_one("#timing", Browser).show(
+            timing.summary(),
+            [
+                (
+                    Text(f"{g.slack:.2f}", style="bold red" if g.slack < 0 else "", justify="right"),
+                    Text(str(g.failing), justify="right"),
+                    g.name,
+                )
+                for g in timing.groups
+            ],
+            details,
+            key=(timing.analysis, first, [(g.name, g.slack) for g in timing.groups]),
+        )
+
     def refresh_browsers(self) -> None:
         if not self.session:
             return
+        self.refresh_timing()
         self.refresh_stages()
         run_dir = self.session.run_dir
         findings = find_warnings(run_dir)
