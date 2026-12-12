@@ -20,3 +20,5 @@ You're done when `./check.sh` says PASS, and the Timing tab says that all setup 
 Finish stage. Over 3 ns of slack is possible. Slew and cap violations aren't part of this.
 
 Use a new `--tag` for each try, so you can see what each change did.
+
+The [solution](solution/README.md) has what was wrong, and one way to fix it.
